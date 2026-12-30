@@ -1,0 +1,6 @@
+# Deploy cardtable_api with JWT verification off.
+# The function checks the publishable key and its own session token.
+# It does not use Supabase Auth.
+
+[functions.cardtable_api]
+verify_jwt = false

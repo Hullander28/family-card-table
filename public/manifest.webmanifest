@@ -1,0 +1,13 @@
+{
+  "name": "Family Card Table",
+  "short_name": "Card Table",
+  "start_url": "/family-card-table/",
+  "scope": "/family-card-table/",
+  "display": "standalone",
+  "orientation": "landscape",
+  "background_color": "#1d3a14",
+  "theme_color": "#1d3a14",
+  "icons": [
+    { "src": "/family-card-table/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}
