@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerE
 import { api, writeSession } from "./api";
 import { backSvg, cardSvg } from "./cards";
 import { asset, pageUrl } from "./config";
-import { DEFAULT_RULES, type Card, type Color, type PlayerView, type Rules } from "./engine";
+import { DEFAULT_RULES, TURN_CHOICES, sortHand, type Card, type Color, type PlayerView, type Rules } from "./engine";
 import { CallButtonArt, ChatIcon, DeckStack, DirectionArrows, GearIcon, MedalIcon, MenuIcon, TimerIcon } from "./tableArt";
 
 type Player = { id: string; username: string; email: string | null; display_name: string; is_owner: boolean; avatar_color: string };
@@ -31,7 +31,6 @@ type Lobby = {
 };
 
 const RULE_ROWS: { key: keyof Rules; icon: string; title: string; detail: string }[] = [
-  { key: "fastTimer", icon: "5s", title: "Fast turn timer", detail: "5 seconds per turn" },
   { key: "matchLimit", icon: "3m", title: "3-minute match limit", detail: "When time runs out, fewest points left in hand wins" },
   { key: "stackDraw", icon: "+2", title: "Stack draw cards", detail: "Add another draw card to pass on the penalty" },
   { key: "identical", icon: "=", title: "Play identical cards together", detail: "Play cards with the same color and number at once" },
@@ -39,8 +38,41 @@ const RULE_ROWS: { key: keyof Rules; icon: string; title: string; detail: string
   { key: "jumpIn", icon: "»", title: "Jump in with an identical card", detail: "Play an identical card even when it is not your turn" },
   { key: "zeroSeven", icon: "0/7", title: "0 and 7 swap hands", detail: "0 passes every hand along; 7 swaps two hands" },
   { key: "sameNumber", icon: "#", title: "Pair same numbers, different colors", detail: "Play the same number together in different colors" },
-  { key: "mustPlayDrawn", icon: "1", title: "Must play a drawn card", detail: "A playable draw is played immediately" },
+  { key: "mustPlayDrawn", icon: "1", title: "Must play a drawn card", detail: "A playable draw stays highlighted until it is played" },
 ];
+
+type Flight = {
+  key: string;
+  html: string;
+  x: number;
+  y: number;
+  dx: number;
+  dy: number;
+  rot: number;
+  delay: number;
+  duration: number;
+};
+
+function motionMs(base: number) {
+  return typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 80 : base;
+}
+
+function FlightCard({ flight }: { flight: Flight }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const node = ref.current;
+    if (!node) return;
+    const animation = node.animate(
+      [
+        { transform: "translate(0px, 0px) rotate(0deg) scale(0.92)", opacity: 0.2 },
+        { transform: `translate(${flight.dx}px, ${flight.dy}px) rotate(${flight.rot}deg) scale(1)`, opacity: 1 },
+      ],
+      { duration: flight.duration, delay: flight.delay, easing: "cubic-bezier(.2,.75,.2,1)", fill: "forwards" },
+    );
+    return () => animation.cancel();
+  }, [flight]);
+  return <div ref={ref} className="flight" style={{ left: flight.x, top: flight.y }} dangerouslySetInnerHTML={{ __html: flight.html }} />;
+}
 
 const THEMES = [
   { id: "classic", label: "Classic Green" },
@@ -88,6 +120,15 @@ function ModeArt({ kind }: { kind: "duo" | "multi" }) {
   );
 }
 
+function handLayout(count: number) {
+  const cardW = count > 16 ? 54 : count > 11 ? 66 : 85;
+  const cardH = Math.min(cardW * 1.36, 104);
+  const spread = count <= 1 ? 0 : Math.min(cardW * 0.52, 620 / (count - 1));
+  const handWidth = cardW + Math.max(0, count - 1) * spread;
+  const handLeft = handWidth > 640 ? 12 : (844 - handWidth) / 2;
+  return { cardW, cardH, spread, handLeft, handWidth };
+}
+
 function seatSpot(count: number, index: number) {
   if (count === 1) return { left: 391, top: 16, fan: "top" as const };
   if (count === 2) return index === 0 ? { left: 111, top: 68, fan: "left" as const } : { left: 682, top: 68, fan: "right" as const };
@@ -127,8 +168,12 @@ export function GameApp() {
   const [chatText, setChatText] = useState("");
   const [authBusy, setAuthBusy] = useState(false);
   const [passwordOpen, setPasswordOpen] = useState(false);
+  const [flights, setFlights] = useState<Flight[]>([]);
+  const [colorFlourish, setColorFlourish] = useState(false);
   const seenEvents = useRef(0);
   const drag = useRef<{ id: string; x: number; y: number } | null>(null);
+  const prevGame = useRef<PlayerView | null>(null);
+  const dealtKey = useRef("");
   const resumeTried = useRef(false);
   const lastTurn = useRef("");
   const tablePoll = useRef({ stop: false, inflight: Promise.resolve() });
@@ -152,6 +197,7 @@ export function GameApp() {
       const padX = style ? (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0) : 0;
       const padY = style ? (parseFloat(style.paddingTop) || 0) + (parseFloat(style.paddingBottom) || 0) : 0;
       setScale(Math.min(Math.max(0, width - padX) / 844, Math.max(0, height - padY) / 390));
+      document.documentElement.style.setProperty("--app-height", `${height}px`);
     };
     fit();
     window.addEventListener("resize", fit);
@@ -269,6 +315,112 @@ export function GameApp() {
     const mine = table.seats.find((s) => s.id === player.id)?.seat ?? 0;
     return table.seats.filter((s) => s.id !== player.id).sort((a, b) => ((a.seat - mine + 6) % 6) - ((b.seat - mine + 6) % 6));
   }, [table, player]);
+
+  useEffect(() => {
+    if (!game || !table || !player) {
+      prevGame.current = game;
+      return;
+    }
+    const before = prevGame.current;
+    prevGame.current = game;
+    const duration = motionMs(340);
+    const sorted = sortHand(game.hand);
+    const layout = handLayout(sorted.length);
+    const next: Flight[] = [];
+    if (table.status === "playing" && dealtKey.current !== table.code && sorted.length) {
+      dealtKey.current = table.code;
+      sorted.forEach((card, index) => {
+        const toX = layout.handLeft + index * layout.spread;
+        next.push({
+          key: `deal-${card.id}`,
+          html: backSvg(),
+          x: 228,
+          y: 70,
+          dx: toX - 228,
+          dy: 252 - 70,
+          rot: (index - (sorted.length - 1) / 2) * 2.2,
+          delay: motionMs(36) * index,
+          duration,
+        });
+      });
+    } else if (before && before.seq !== game.seq) {
+      const beforeIds = new Set(before.hand.map((card) => card.id));
+      const gained = sorted.filter((card) => !beforeIds.has(card.id));
+      const lost = before.hand.filter((card) => !game.hand.some((item) => item.id === card.id));
+      if (lost.length) {
+        const played = lost[lost.length - 1];
+        const old = sortHand(before.hand);
+        const oldLayout = handLayout(old.length);
+        const index = Math.max(0, old.findIndex((card) => card.id === played.id));
+        const fromX = oldLayout.handLeft + index * oldLayout.spread;
+        next.push({
+          key: `play-${game.seq}`,
+          html: cardSvg(played),
+          x: fromX,
+          y: 252,
+          dx: 404 - fromX,
+          dy: 150 - 252,
+          rot: 16,
+          delay: 0,
+          duration,
+        });
+      } else if (before.discardTop?.id !== game.discardTop?.id && game.discardTop) {
+        const seatIndex = Math.max(0, opponents.findIndex((seat) => seat.id === before.turnPlayerId));
+        const spot = seatSpot(Math.max(1, opponents.length), seatIndex);
+        next.push({
+          key: `opp-${game.seq}`,
+          html: cardSvg(game.discardTop),
+          x: spot.left,
+          y: spot.top,
+          dx: 404 - spot.left,
+          dy: 150 - spot.top,
+          rot: -12,
+          delay: 0,
+          duration,
+        });
+      }
+      gained.forEach((card, order) => {
+        const index = sorted.findIndex((item) => item.id === card.id);
+        const toX = layout.handLeft + index * layout.spread;
+        next.push({
+          key: `draw-${game.seq}-${card.id}`,
+          html: cardSvg(card),
+          x: 228,
+          y: 70,
+          dx: toX - 228,
+          dy: 252 - 70,
+          rot: 0,
+          delay: motionMs(28) * order,
+          duration,
+        });
+      });
+      for (const person of game.players) {
+        if (person.id === player.id) continue;
+        const earlier = before.players.find((item) => item.id === person.id);
+        if (!earlier || person.cardCount <= earlier.cardCount) continue;
+        const seatIndex = Math.max(0, opponents.findIndex((seat) => seat.id === person.id));
+        const spot = seatSpot(Math.max(1, opponents.length), seatIndex);
+        next.push({
+          key: `oppdraw-${game.seq}-${person.id}`,
+          html: backSvg(),
+          x: 228,
+          y: 70,
+          dx: spot.left - 228,
+          dy: spot.top - 70,
+          rot: 8,
+          delay: 0,
+          duration,
+        });
+      }
+      if (before.currentColor !== game.currentColor || before.phase === "chooseColor") {
+        setColorFlourish(true);
+        window.setTimeout(() => setColorFlourish(false), motionMs(420));
+      }
+    }
+    if (!next.length) return;
+    setFlights(next);
+    window.setTimeout(() => setFlights((cur) => (cur === next ? [] : cur)), duration + motionMs(36) * next.length + 30);
+  }, [game?.seq, table?.code, table?.status, player, opponents]);
 
   async function enterAfterAuth(tableCode = joinCode) {
     if (tableCode) {
@@ -453,35 +605,39 @@ export function GameApp() {
     tableAction({ action: "play", move: { type: "play", cardIds } });
   }
 
+  function finishCardGesture(card: Card, clientX: number, clientY: number) {
+    const start = drag.current;
+    drag.current = null;
+    setLift(null);
+    if (!start || start.id !== card.id) return;
+    const dx = clientX - start.x;
+    const dy = start.y - clientY;
+    const travel = Math.hypot(dx, clientY - start.y);
+    if (travel > 42 && Math.abs(dx) > Math.abs(dy) + 8) return;
+    playCard(card);
+  }
+
   function onCardPointerDown(card: Card, event: ReactPointerEvent<HTMLDivElement>) {
-    event.currentTarget.setPointerCapture(event.pointerId);
+    event.preventDefault();
+    try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* Safari can reject capture */ }
     drag.current = { id: card.id, x: event.clientX, y: event.clientY };
     setLift(card.id);
   }
 
   function onCardPointerUp(card: Card, event: ReactPointerEvent<HTMLDivElement>) {
-    const start = drag.current;
-    drag.current = null;
-    setLift(null);
-    if (!start || start.id !== card.id) return;
-    const dx = event.clientX - start.x;
-    const dy = start.y - event.clientY;
-    if (Math.abs(dx) > 28 && Math.abs(dx) > dy) return;
-    if (dy > 28 || (Math.abs(dx) < 14 && Math.abs(dy) < 14)) playCard(card);
+    finishCardGesture(card, event.clientX, event.clientY);
   }
 
   const matchLeft = game?.matchDeadline ? Math.max(0, game.matchDeadline - now) : null;
   const turnLeft = game?.turnDeadline ? Math.max(0, game.turnDeadline - now) : null;
   const clock = matchLeft ?? turnLeft;
   const clockText = clock == null ? "" : `${String(Math.floor(clock / 60000)).padStart(2, "0")}:${String(Math.floor((clock % 60000) / 1000)).padStart(2, "0")}`;
-  const turnSeconds = turnLeft == null ? null : Math.ceil(turnLeft / 1000);
+  const turnLeftSeconds = turnLeft == null ? null : Math.ceil(turnLeft / 1000);
+  const turnLimit = game ? (game.rules.turnSeconds || (game.rules.fastTimer ? 5 : 0)) * 1000 : 0;
+  const turnProgress = turnLimit && turnLeft != null ? Math.max(0, Math.min(1, turnLeft / turnLimit)) : 0;
 
-  const hand = game?.hand ?? [];
-  const cardW = hand.length > 16 ? 54 : hand.length > 11 ? 66 : 85;
-  const cardH = Math.min(cardW * 1.36, 108);
-  const spread = hand.length <= 1 ? 0 : Math.min(cardW * 0.52, 620 / (hand.length - 1));
-  const handWidth = cardW + Math.max(0, hand.length - 1) * spread;
-  const handLeft = handWidth > 640 ? 12 : (844 - handWidth) / 2;
+  const hand = sortHand(game?.hand ?? []);
+  const { cardW, cardH, spread, handLeft, handWidth } = handLayout(hand.length);
   const rivalRow = lobby?.opponents[Math.min(rival, Math.max(0, (lobby?.opponents.length ?? 1) - 1))];
 
   function toggleMute() {
@@ -493,8 +649,8 @@ export function GameApp() {
 
   return (
     <>
-      <div className="rotate"><div><strong>Rotate your phone</strong><span>This table is played in landscape.</span></div></div>
       <div className="shell" ref={shellRef}>
+        <div className="stage-slot" style={{ width: 844 * scale, height: 390 * scale }}>
         <div className={`stage theme-${shownTheme}`} style={{ transform: `scale(${scale})` }} data-screen={screen}>
           <img className="bg" src={background} alt="" />
           {(screen === "lobby" || screen === "rules" || screen === "auth") && <div className="dim" />}
@@ -625,9 +781,15 @@ export function GameApp() {
                   ))}
                 </div>
               </div>
+              <div className="turnbar">
+                <span>Turn time</span>
+                {TURN_CHOICES.map((seconds) => (
+                  <button key={seconds} className={`count ${rules.turnSeconds === seconds ? "on" : ""}`} data-testid={`turn-${seconds}`} onClick={() => setRules({ ...rules, turnSeconds: seconds, fastTimer: seconds > 0 })}>{seconds === 0 ? "Off" : `${seconds}s`}</button>
+                ))}
+              </div>
               <div className="rulegrid">
-                <div>{RULE_ROWS.slice(0, 5).map((row) => <Rule key={row.key} row={row} on={rules[row.key]} onToggle={() => setRules({ ...rules, [row.key]: !rules[row.key] })} />)}</div>
-                <div>{RULE_ROWS.slice(5).map((row) => <Rule key={row.key} row={row} on={rules[row.key]} onToggle={() => setRules({ ...rules, [row.key]: !rules[row.key] })} />)}</div>
+                <div>{RULE_ROWS.slice(0, 4).map((row) => <Rule key={String(row.key)} row={row} on={Boolean(rules[row.key])} onToggle={() => setRules({ ...rules, [row.key]: !rules[row.key] })} />)}</div>
+                <div>{RULE_ROWS.slice(4).map((row) => <Rule key={String(row.key)} row={row} on={Boolean(rules[row.key])} onToggle={() => setRules({ ...rules, [row.key]: !rules[row.key] })} />)}</div>
               </div>
               <div className="rulefoot">
                 <div className="themes">
@@ -635,7 +797,7 @@ export function GameApp() {
                     <button key={item.id} className={`themechip ${theme === item.id ? "on" : ""}`} onClick={() => setTheme(item.id)}>{item.label}</button>
                   ))}
                 </div>
-                <div className="outline summary">Private table · {maxPlayers} players · {Object.values(rules).filter(Boolean).length} rules on</div>
+                <div className="outline summary">Private table · {maxPlayers} players · {RULE_ROWS.filter((row) => rules[row.key]).length + (rules.turnSeconds ? 1 : 0)} rules on</div>
                 <button className="btn yellow" style={{ height: 39, width: 180 }} data-testid="confirm-create" onClick={createTable}>Create Table</button>
               </div>
             </>
@@ -674,7 +836,7 @@ export function GameApp() {
 
           {screen === "table" && table && player && game && (
             <>
-              <div className="timer"><TimerIcon /><span data-testid="clock">{clockText || "—"}</span>{turnSeconds != null && matchLeft != null && <em>{turnSeconds}s</em>}</div>
+              <div className="timer"><TimerIcon /><span data-testid="clock">{clockText || "—"}</span>{turnLeftSeconds != null && matchLeft != null && <em>{turnLeftSeconds}s</em>}</div>
               <button className="settings" onClick={() => setMenu((v) => !v)} aria-label="Settings"><GearIcon /></button>
               {opponents.map((seat, index) => {
                 const spot = seatSpot(opponents.length, index);
@@ -690,10 +852,11 @@ export function GameApp() {
                       ))}
                     </div>
                     <div className="player" style={{ left: spot.left, top: spot.top }}>
-                      <div className={`avwrap ${active ? "active" : ""}`} style={{ ["--s" as string]: "62px" }}>
+                      <div className={`avwrap ${active ? "active" : ""}`} style={{ ["--s" as string]: "62px", ["--p" as string]: String(turnProgress) }}>
+                        {active && turnLimit > 0 && <div className="turnring" />}
                         <div className="avatar" style={{ width: 62, height: 62, background: `radial-gradient(circle at 40% 25%, #ffffff55, ${seat.color})`, fontSize: 32 }}>{seat.name.slice(0, 1)}</div>
                         <div className="badge">{cards}</div>
-                        {active && turnSeconds != null && <div className="turnpip">{turnSeconds}</div>}
+                        {active && turnLeftSeconds != null && <div className="turnpip">{turnLeftSeconds}</div>}
                       </div>
                       <div className="nametag"><MedalIcon /><span>{seat.name}{seat.connected ? "" : " · away"}{info?.calledUno ? " · UNO" : ""}</span></div>
                     </div>
@@ -701,13 +864,14 @@ export function GameApp() {
                 );
               })}
               <div className="player self" style={{ left: 130, top: 273 }}>
-                <div className={`avwrap ${myTurn ? "active" : ""}`} style={{ ["--s" as string]: "69px" }}>
+                <div className={`avwrap ${myTurn ? "active" : ""}`} style={{ ["--s" as string]: "69px", ["--p" as string]: String(turnProgress) }}>
+                  {myTurn && turnLimit > 0 && <div className="turnring" />}
                   <div className="avatar" style={{ width: 69, height: 69, background: `radial-gradient(circle at 40% 25%, #ffffff55, ${player.avatar_color})`, fontSize: 36 }}>{player.display_name.slice(0, 1)}</div>
-                  {myTurn && turnSeconds != null && <div className="turnpip">{turnSeconds}</div>}
+                  {myTurn && turnLeftSeconds != null && <div className="turnpip">{turnLeftSeconds}</div>}
                 </div>
                 <div className="nametag"><MedalIcon /><span>{player.display_name}</span></div>
               </div>
-              <button className="deckbtn" data-testid="deck" onClick={() => { beep("draw", muted); tableAction({ action: "play", move: { type: game.phase === "drawn" ? "pass" : "draw" } }); }} aria-label="Draw deck">
+              <button className="deckbtn" data-testid="deck" onClick={() => { if (game.phase === "drawn" && game.rules.mustPlayDrawn !== false) return; beep("draw", muted); tableAction({ action: "play", move: { type: game.phase === "drawn" ? "pass" : "draw" } }); }} aria-label="Draw deck">
                 <DeckStack />
               </button>
               <div className="arrows"><DirectionArrows direction={game.direction} /></div>
@@ -715,7 +879,7 @@ export function GameApp() {
                 <CardFace card={game.discardTop} className="disc under" style={{ width: 58, height: 84, left: 10, top: 16, transform: "rotate(-28deg)" }} />
                 <CardFace card={game.discardTop} className="disc" style={{ width: 64, height: 93, left: 30, top: 8, transform: "rotate(12deg)" }} />
               </div>
-              <div className="colorchip" style={{ background: game.currentColor === "yellow" ? "#fbe000" : game.currentColor === "red" ? "#e90010" : game.currentColor === "green" ? "#209c32" : "#0060ad" }} />
+              <div className={`colorchip ${colorFlourish ? "flourish" : ""}`} style={{ background: game.currentColor === "yellow" ? "#fbe000" : game.currentColor === "red" ? "#e90010" : game.currentColor === "green" ? "#209c32" : "#0060ad" }} />
               {game.pendingDraw > 0 && <div className="stack">+{game.pendingDraw}</div>}
               {game.lastEvent && <div className="toast">{game.lastEvent}</div>}
               <button className="chat" onClick={() => setEmotes((v) => !v)}><ChatIcon />Chat</button>
@@ -726,27 +890,31 @@ export function GameApp() {
                 <button className="btn yellow catch" data-testid="catch-uno" onClick={() => tableAction({ action: "play", move: { type: "catchUno", targetId: game.unoVulnerableId } })}>Catch</button>
               )}
               <button className="menubtn" onClick={() => setMenu((v) => !v)} aria-label="Table menu"><MenuIcon /></button>
-              <div className={`hand ${handWidth > 640 ? "scroll" : ""}`} data-testid="hand" data-phase={game.phase} data-turn={game.turnPlayerId} data-you={player.id}>
+              <div className={`hand ${handWidth > 640 ? "scroll" : ""}`} data-testid="hand" data-phase={game.phase} data-turn={game.turnPlayerId} data-you={player.id} data-drawn={game.drawnCardId ?? ""}>
                 {hand.map((card, index) => {
                   const mid = (hand.length - 1) / 2;
                   const offset = index - mid;
                   const playable = game.playableIds.includes(card.id);
-                  const top = (playable ? 260 : 270) + Math.abs(offset) * (hand.length > 8 ? 1.2 : 2.2) - (lift === card.id ? 10 : 0);
+                  const drawn = game.drawnCardId === card.id;
+                  const top = (playable || drawn ? 248 : 258) + Math.abs(offset) * (hand.length > 8 ? 1.2 : 2.2) - (lift === card.id ? 10 : 0);
                   return (
                     <div
                       key={card.id}
                       data-card-id={card.id}
                       data-playable={playable ? "1" : "0"}
-                      className={`card ${playable ? "playable" : ""} ${lift === card.id ? "lift" : ""}`}
+                      data-drawn={drawn ? "1" : "0"}
+                      className={`card ${playable ? "playable" : ""} ${drawn ? "drawn" : ""} ${lift === card.id ? "lift" : ""}`}
                       style={{ width: cardW, height: cardH, left: handLeft + index * spread, top, zIndex: index + 1, transform: `rotate(${offset * (hand.length > 10 ? 1.2 : 2.2)}deg)` }}
                       onPointerDown={(event) => onCardPointerDown(card, event)}
                       onPointerUp={(event) => onCardPointerUp(card, event)}
-                      onPointerCancel={() => { drag.current = null; setLift(null); }}
+                      onPointerCancel={(event) => finishCardGesture(card, event.clientX, event.clientY)}
                       dangerouslySetInnerHTML={{ __html: cardSvg(card) }}
                     />
                   );
                 })}
               </div>
+              {flights.map((flight) => <FlightCard key={flight.key} flight={flight} />)}
+              {game.phase === "drawn" && myTurn && <div className="drawnhint">Play the highlighted card</div>}
               {floats.map((item) => <div className="float" key={item.id} style={{ left: item.x, top: item.y }}>{item.text}</div>)}
               {error && <div className="toast errtoast">{error}</div>}
 
@@ -797,6 +965,7 @@ export function GameApp() {
               )}
             </>
           )}
+        </div>
         </div>
       </div>
     </>

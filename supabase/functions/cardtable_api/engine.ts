@@ -9,8 +9,11 @@ export type Card = {
   rank: Rank;
 };
 
+export type TurnSeconds = 0 | 5 | 10 | 15 | 30;
+
 export type Rules = {
   fastTimer: boolean;
+  turnSeconds: TurnSeconds;
   matchLimit: boolean;
   stackDraw: boolean;
   identical: boolean;
@@ -21,8 +24,11 @@ export type Rules = {
   mustPlayDrawn: boolean;
 };
 
+export const TURN_CHOICES: TurnSeconds[] = [0, 5, 10, 15, 30];
+
 export const DEFAULT_RULES: Rules = {
   fastTimer: true,
+  turnSeconds: 30,
   matchLimit: true,
   stackDraw: true,
   identical: true,
@@ -32,6 +38,23 @@ export const DEFAULT_RULES: Rules = {
   sameNumber: false,
   mustPlayDrawn: true,
 };
+
+const COLOR_ORDER: Record<Color | "wild", number> = { red: 0, yellow: 1, green: 2, blue: 3, wild: 4 };
+const RANK_ORDER: Record<Rank, number> = {
+  "0": 0, "1": 1, "2": 2, "3": 3, "4": 4, "5": 5, "6": 6, "7": 7, "8": 8, "9": 9,
+  skip: 10, reverse: 11, draw2: 12, wild: 13, wild4: 14,
+};
+
+export function sortHand(hand: Card[]): Card[] {
+  return hand.slice().sort((a, b) => COLOR_ORDER[a.color] - COLOR_ORDER[b.color] || RANK_ORDER[a.rank] - RANK_ORDER[b.rank] || a.id.localeCompare(b.id));
+}
+
+export function turnLimitMs(rules: Pick<Rules, "turnSeconds" | "fastTimer">) {
+  if (rules.turnSeconds === 0 || rules.turnSeconds === 5 || rules.turnSeconds === 10 || rules.turnSeconds === 15 || rules.turnSeconds === 30) {
+    return rules.turnSeconds * 1000;
+  }
+  return rules.fastTimer === false ? 0 : 5000;
+}
 
 export const COLORS: Color[] = ["red", "yellow", "green", "blue"];
 
@@ -83,8 +106,6 @@ export type Action =
   | { type: "chooseSwap"; targetId: string }
   | { type: "jumpIn"; cardId: string };
 
-const TURN_MS = 5000;
-const CHOICE_MS = 12000;
 const MATCH_MS = 180000;
 
 export function handPoints(hand: Card[]): number {
@@ -200,12 +221,12 @@ function armTurn(state: GameState, now: number) {
     state.turnDeadline = null;
     return;
   }
-  if (!state.rules.fastTimer) {
+  const limit = turnLimitMs(state.rules);
+  if (!limit) {
     state.turnDeadline = null;
     return;
   }
-  const extra = state.phase === "chooseColor" || state.phase === "challenge" || state.phase === "chooseSwap";
-  state.turnDeadline = now + (extra ? CHOICE_MS : TURN_MS);
+  state.turnDeadline = now + limit;
 }
 
 function advance(state: GameState, now: number, steps = 1) {
@@ -624,13 +645,12 @@ export function applyAction(state: GameState, playerId: string, action: Action, 
     const drawn = player.hand[player.hand.length - 1];
     state.lastEvent = `${player.name} drew a card`;
     if (drawn && player.hand.length === before + 1 && isPlayable(drawn, state, player.hand)) {
-      if (state.rules.mustPlayDrawn !== false) {
-        playCards(state, player, [drawn], now, false);
-      } else {
-        state.phase = "drawn";
-        state.drawnCardId = drawn.id;
-        armTurn(state, now);
-      }
+      state.phase = "drawn";
+      state.drawnCardId = drawn.id;
+      state.lastEvent = state.rules.mustPlayDrawn !== false
+        ? `${player.name} drew a playable card — play it`
+        : `${player.name} drew a card`;
+      armTurn(state, now);
     } else {
       advance(state, now, 1);
     }

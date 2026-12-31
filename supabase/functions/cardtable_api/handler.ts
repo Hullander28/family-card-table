@@ -156,7 +156,14 @@ function validDisplayName(value: string) {
 }
 
 function normalizeRules(input: Partial<Rules> | null | undefined): Rules {
-  return { ...DEFAULT_RULES, ...(input ?? {}) };
+  const merged = { ...DEFAULT_RULES, ...(input ?? {}) };
+  const allowed = new Set([0, 5, 10, 15, 30]);
+  if (input && allowed.has(Number(input.turnSeconds))) merged.turnSeconds = Number(input.turnSeconds) as Rules["turnSeconds"];
+  else if (input && input.fastTimer === false) merged.turnSeconds = 0;
+  else if (input && input.fastTimer === true && input.turnSeconds == null) merged.turnSeconds = 5;
+  else if (!allowed.has(merged.turnSeconds)) merged.turnSeconds = 30;
+  merged.fastTimer = merged.turnSeconds > 0;
+  return merged;
 }
 
 function asJson<T>(value: T | string | null): T | null {
@@ -295,7 +302,7 @@ async function refresh(sql: Sql, table: TableRow) {
   if (!table.game_state || table.status !== "playing") return table;
   const state = table.game_state;
   let changed = tick(state, Date.now());
-  if (state.rules.fastTimer === false) {
+  if (!state.rules.turnSeconds) {
     const seats = await seatsFor(sql, table.id);
     let guard = 0;
     while (state.phase !== "ended" && guard++ < 4) {

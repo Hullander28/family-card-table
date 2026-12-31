@@ -42,10 +42,9 @@ async function signIn(page, email, password) {
 
 async function disableTimers(page) {
   await page.getByRole("button", { name: "Restore Defaults" }).click();
-  for (const title of ["Fast turn timer", "3-minute match limit"]) {
-    const row = page.locator("button.rule", { hasText: title });
-    if ((await row.locator(".state").innerText()) === "ON") await row.click();
-  }
+  await page.getByTestId("turn-0").click();
+  const row = page.locator("button.rule", { hasText: "3-minute match limit" });
+  if ((await row.locator(".state").innerText()) === "ON") await row.click();
 }
 
 async function snapshot(page) {
@@ -163,8 +162,10 @@ try {
   await steven.page.getByTestId("mode-duo").click();
   await steven.page.getByTestId("create-table").click();
   await steven.page.getByText("Table Rules").waitFor();
+  assert.equal(await steven.page.getByTestId("turn-30").evaluate((el) => el.classList.contains("on")), true);
   await disableTimers(steven.page);
   assert.equal(await steven.page.locator("button.rule", { hasText: "Must play a drawn card" }).locator(".state").innerText(), "ON");
+  assert.equal(await steven.page.getByTestId("turn-0").evaluate((el) => el.classList.contains("on")), true);
   await steven.page.getByTestId("confirm-create").click();
   await steven.page.getByTestId("waiting-code").waitFor();
   const duoCode = (await steven.page.getByTestId("waiting-code").innerText()).trim();

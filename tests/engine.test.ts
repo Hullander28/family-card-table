@@ -6,6 +6,7 @@ import {
   createMatch,
   DEFAULT_RULES,
   handPoints,
+  sortHand,
   tick,
   viewFor,
   type Card,
@@ -19,7 +20,7 @@ const seats = [
 ];
 
 function rules( partial: Partial<Rules> = {}): Rules {
-  return { ...DEFAULT_RULES, fastTimer: false, matchLimit: false, identical: false, mustPlayDrawn: false, ...partial };
+  return { ...DEFAULT_RULES, fastTimer: false, turnSeconds: 0, matchLimit: false, identical: false, mustPlayDrawn: false, ...partial };
 }
 
 function card(id: string, color: Card["color"], rank: Card["rank"]): Card {
@@ -282,29 +283,72 @@ describe("house rules", () => {
     assert.equal(seven.unoVulnerableId, "b");
   });
 
-  it("plays a drawn card immediately when that rule is on", () => {
+  it("plays a normal turn with must-play on", () => {
+    const state = force(createMatch(seats, rules({ mustPlayDrawn: true }), 1, 1), [
+      [card("x", "red", "3"), card("y", "blue", "1")],
+      [card("z", "green", "4")],
+    ], card("t", "red", "9"));
+    applyAction(state, "a", { type: "play", cardIds: ["x"] }, 2);
+    assert.equal(state.discard.at(-1)?.id, "x");
+    assert.equal(state.turnIndex, 1);
+    assert.equal(state.phase, "play");
+  });
+
+  it("plays a normal turn with must-play off", () => {
+    const state = force(createMatch(seats, rules({ mustPlayDrawn: false }), 1, 1), [
+      [card("x", "red", "3"), card("y", "blue", "1")],
+      [card("z", "green", "4")],
+    ], card("t", "red", "9"));
+    applyAction(state, "a", { type: "play", cardIds: ["x"] }, 2);
+    assert.equal(state.discard.at(-1)?.id, "x");
+    assert.equal(state.players[0].hand.map((c) => c.id).join(), "y");
+    assert.equal(state.turnIndex, 1);
+  });
+
+  it("lets the next turn play after an unplayable draw", () => {
+    const state = force(createMatch(seats, rules({ mustPlayDrawn: true }), 1, 1), [
+      [card("x", "blue", "3")],
+      [card("z", "wild", "wild"), card("keep", "green", "8")],
+    ], card("t", "red", "9"));
+    state.drawPile = [card("drawn", "yellow", "5")];
+    applyAction(state, "a", { type: "draw" }, 2);
+    assert.equal(state.players[0].hand.some((c) => c.id === "drawn"), true);
+    assert.equal(state.turnIndex, 1);
+    applyAction(state, "b", { type: "play", cardIds: ["z"], color: "blue" }, 3);
+    assert.equal(state.currentColor, "blue");
+    assert.equal(state.turnIndex, 0);
+    applyAction(state, "a", { type: "play", cardIds: ["x"] }, 4);
+    assert.equal(state.discard.at(-1)?.id, "x");
+  });
+
+  it("holds a playable draw so the player can tap it", () => {
     const state = force(createMatch(seats, rules({ mustPlayDrawn: true }), 1, 1), [
       [card("x", "blue", "3")],
       [card("z", "green", "4")],
     ], card("t", "red", "9"));
     state.drawPile = [card("drawn", "red", "5")];
     applyAction(state, "a", { type: "draw" }, 2);
+    assert.equal(state.phase, "drawn");
+    assert.equal(state.drawnCardId, "drawn");
+    assert.deepEqual(viewFor(state, "a").playableIds, ["drawn"]);
+    applyAction(state, "a", { type: "play", cardIds: ["drawn"] }, 3);
     assert.equal(state.discard.at(-1)?.id, "drawn");
     assert.equal(state.players[0].hand.some((c) => c.id === "drawn"), false);
-    assert.equal(state.phase, "play");
     assert.equal(state.turnIndex, 1);
   });
 
-  it("asks only for a color when the forced draw is a wild", () => {
+  it("asks only for a color after the forced wild draw is played", () => {
     const state = force(createMatch(seats, rules({ mustPlayDrawn: true }), 1, 1), [
       [card("x", "blue", "3")],
       [card("z", "green", "4")],
     ], card("t", "red", "9"));
     state.drawPile = [card("drawn", "wild", "wild")];
     applyAction(state, "a", { type: "draw" }, 2);
+    assert.equal(state.phase, "drawn");
+    assert.deepEqual(viewFor(state, "a").playableIds, ["drawn"]);
+    applyAction(state, "a", { type: "play", cardIds: ["drawn"] }, 3);
     assert.equal(state.phase, "chooseColor");
-    assert.equal(state.discard.at(-1)?.id, "drawn");
-    applyAction(state, "a", { type: "chooseColor", color: "blue" }, 3);
+    applyAction(state, "a", { type: "chooseColor", color: "blue" }, 4);
     assert.equal(state.currentColor, "blue");
     assert.equal(state.turnIndex, 1);
   });
@@ -339,11 +383,32 @@ describe("house rules", () => {
     ], card("t", "red", "9"));
     state.drawPile = [card("drawn", "wild", "wild")];
     applyAction(state, "a", { type: "draw" }, 2);
-    assert.equal(state.phase, "chooseColor");
+    assert.equal(state.phase, "drawn");
     state.turnDeadline = 10;
     assert.equal(tick(state, 11), true);
     assert.equal(state.phase, "play");
     assert.equal(state.turnIndex, 1);
+  });
+
+  it("defaults the turn timer to 30 seconds and honors Off", () => {
+    assert.equal(DEFAULT_RULES.turnSeconds, 30);
+    const timed = createMatch(seats, { ...DEFAULT_RULES, matchLimit: false }, 1_000, 1);
+    assert.equal(timed.turnDeadline, 31_000);
+    const open = createMatch(seats, rules({ turnSeconds: 0, fastTimer: false }), 1_000, 1);
+    assert.equal(open.turnDeadline, null);
+    const short = createMatch(seats, rules({ turnSeconds: 10, fastTimer: true }), 1_000, 1);
+    assert.equal(short.turnDeadline, 11_000);
+  });
+
+  it("sorts a hand by color, then rank, with wilds last", () => {
+    const sorted = sortHand([
+      card("w", "wild", "wild4"),
+      card("b", "blue", "2"),
+      card("r2", "red", "9"),
+      card("r1", "red", "1"),
+      card("y", "yellow", "skip"),
+    ]);
+    assert.deepEqual(sorted.map((c) => c.id), ["r1", "r2", "y", "b", "w"]);
   });
 
   it("charges the full stacked wild-four penalty after a challenge", () => {

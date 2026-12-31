@@ -4,7 +4,7 @@
   "start_url": "/family-card-table/",
   "scope": "/family-card-table/",
   "display": "standalone",
-  "orientation": "landscape",
+  "orientation": "any",
   "background_color": "#1d3a14",
   "theme_color": "#1d3a14",
   "icons": [
