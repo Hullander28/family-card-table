@@ -1109,7 +1109,6 @@ export function GameApp() {
                       <rect x="20" y="48" width="24" height="6" rx="2" fill="#ffe14a" stroke="#a86b00" />
                     </svg>
                     <div className="winbanner">{title}</div>
-                    <p className="winnername">{winners.map((row) => row.name).join(", ") || game.lastEvent}</p>
                     <div className="colors">
                       <button className="btn yellow" data-testid="rematch" onClick={() => tableAction({ action: "rematch" })}>{table.rematchVotes.includes(player.id) ? "Waiting" : "Rematch"}</button>
                       <button className="btn bluebtn" data-testid="to-lobby" onClick={() => leaveTable()}>Lobby</button>
