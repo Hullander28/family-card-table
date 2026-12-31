@@ -1143,7 +1143,7 @@ export function GameApp() {
               {menu && (
                 <div className="overlay" onClick={() => setMenu(false)}><div className="dialog" onClick={(e) => e.stopPropagation()}>
                   <h2>Table</h2>
-                  <div className="colors">
+                  <div className="colors menuthemes">
                     {THEMES.map((item) => <button key={item.id} className="btn bluebtn" onClick={() => { if (table.hostId === player.id) tableAction({ action: "theme", theme: item.id }); setMenu(false); }}>{item.label}</button>)}
                   </div>
                   <div className="colors">

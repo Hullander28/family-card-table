@@ -280,3 +280,6 @@ svg { display: block; }
 @media (prefers-reduced-motion: reduce) {
   .countdown, .pilepop, .unobubble, .arrows.swoosh .arrowsvg, .discard.flipin .disc { animation-duration: .08s; }
 }
+
+.dialog .colors.menuthemes { flex-wrap: wrap; }
+.dialog .menuthemes .btn { min-height: 38px; }
