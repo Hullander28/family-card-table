@@ -19,7 +19,8 @@ self.addEventListener("install", (event) => {
 self.addEventListener("activate", (event) => {
   event.waitUntil((async () => {
     const keys = await caches.keys();
-    await Promise.all(keys.filter((key) => key !== CACHE).map((key) => caches.delete(key)));
+    // Cache storage is shared by every GitHub Pages project on this origin.
+    await Promise.all(keys.filter((key) => key.startsWith("card-table-") && key !== CACHE).map((key) => caches.delete(key)));
     await self.clients.claim();
   })());
 });
@@ -35,7 +36,9 @@ self.addEventListener("fetch", (event) => {
       if (hit) return hit;
     }
     try {
-      const fresh = await fetch(event.request);
+      const fresh = event.request.mode === "navigate"
+        ? await fetch(event.request.url, { cache: "no-cache", credentials: "same-origin" })
+        : await fetch(event.request);
       if (fresh.ok) cache.put(event.request, fresh.clone());
       return fresh;
     } catch (error) {
