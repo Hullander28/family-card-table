@@ -39,6 +39,7 @@ const RULE_ROWS: { key: keyof Rules; icon: string; title: string; detail: string
   { key: "jumpIn", icon: "»", title: "Jump in with an identical card", detail: "Play an identical card even when it is not your turn" },
   { key: "zeroSeven", icon: "0/7", title: "0 and 7 swap hands", detail: "0 passes every hand along; 7 swaps two hands" },
   { key: "sameNumber", icon: "#", title: "Pair same numbers, different colors", detail: "Play the same number together in different colors" },
+  { key: "mustPlayDrawn", icon: "1", title: "Must play a drawn card", detail: "A playable draw is played immediately" },
 ];
 
 const THEMES = [
@@ -124,6 +125,8 @@ export function GameApp() {
   const [floats, setFloats] = useState<{ id: string; text: string; x: number; y: number }[]>([]);
   const [rival, setRival] = useState(0);
   const [chatText, setChatText] = useState("");
+  const [authBusy, setAuthBusy] = useState(false);
+  const [passwordOpen, setPasswordOpen] = useState(false);
   const seenEvents = useRef(0);
   const drag = useRef<{ id: string; x: number; y: number } | null>(null);
   const resumeTried = useRef(false);
@@ -217,8 +220,16 @@ export function GameApp() {
               }
             }
           }
-        } catch {
-          // A later poll retries. Leaving stops this loop before the seat is removed.
+        } catch (err) {
+          if (gate.stop) return;
+          if (err instanceof Error && /not at this table/i.test(err.message)) {
+            setTable(null);
+            setScreen("lobby");
+          } else if (err instanceof Error && /sign in required/i.test(err.message)) {
+            setTable(null);
+            setPlayer(null);
+            setScreen("auth");
+          }
         }
       });
     };
@@ -282,12 +293,14 @@ export function GameApp() {
   }
 
   async function submitAuth(action: "signin" | "signup", form: FormData) {
+    if (authBusy) return;
+    setAuthBusy(true);
     setError("");
     try {
       await api(action === "signup" ? "auth.register" : "auth.login", {
-        email: String(form.get("email") ?? ""),
+        email: String(form.get("email") ?? "").trim(),
         password: String(form.get("password") ?? ""),
-        displayName: String(form.get("displayName") ?? ""),
+        displayName: String(form.get("displayName") ?? "").trim(),
       });
       const data = await api("auth.status");
       setPlayer(data.player);
@@ -298,18 +311,41 @@ export function GameApp() {
       await enterAfterAuth();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not sign in");
+    } finally {
+      setAuthBusy(false);
     }
   }
 
   async function submitEmail(form: FormData) {
+    if (authBusy) return;
+    setAuthBusy(true);
     setError("");
     try {
-      await api("auth.setEmail", { email: String(form.get("email") ?? "") });
+      await api("auth.setEmail", { email: String(form.get("email") ?? "").trim() });
       const data = await api("auth.status");
       setPlayer(data.player);
       await enterAfterAuth();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not save that email");
+    } finally {
+      setAuthBusy(false);
+    }
+  }
+
+  async function submitPassword(form: FormData) {
+    if (authBusy) return;
+    setAuthBusy(true);
+    setError("");
+    try {
+      await api("auth.changePassword", {
+        currentPassword: String(form.get("currentPassword") ?? ""),
+        newPassword: String(form.get("newPassword") ?? ""),
+      });
+      setPasswordOpen(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not change that password");
+    } finally {
+      setAuthBusy(false);
     }
   }
 
@@ -480,22 +516,22 @@ export function GameApp() {
                 </>
               ) : authMode === "email" ? (
                 <form onSubmit={(e) => { e.preventDefault(); submitEmail(new FormData(e.currentTarget)); }}>
-                  <label className="field"><span>Email</span><input name="email" type="email" autoComplete="email" data-testid="email" /></label>
+                  <label className="field"><span>Email</span><input name="email" type="email" inputMode="email" autoComplete="email" autoCapitalize="off" autoCorrect="off" spellCheck={false} data-testid="email" /></label>
                   <div className="err">{error}</div>
-                  <button className="btn yellow" data-testid="auth-submit">Save email</button>
+                  <button className="btn yellow" data-testid="auth-submit" disabled={authBusy}>Save email</button>
                 </form>
               ) : (
                 <form onSubmit={(e) => { e.preventDefault(); submitAuth(authMode === "signup" ? "signup" : "signin", new FormData(e.currentTarget)); }}>
-                  {authMode === "signup" && <label className="field"><span>Display name</span><input name="displayName" autoComplete="nickname" data-testid="display-name" /></label>}
-                  <label className="field"><span>Email</span><input name="email" autoComplete="email" data-testid="email" placeholder={authMode === "signin" ? "Email" : "you@example.com"} /></label>
+                  {authMode === "signup" && <label className="field"><span>Display name</span><input name="displayName" autoComplete="nickname" autoCapitalize="words" data-testid="display-name" /></label>}
+                  <label className="field"><span>{authMode === "signin" ? "Email or username" : "Email"}</span><input name="email" type={authMode === "signup" ? "email" : "text"} inputMode="email" autoComplete={authMode === "signup" ? "email" : "username"} autoCapitalize="off" autoCorrect="off" spellCheck={false} data-testid="email" placeholder={authMode === "signin" ? "Email or username" : "you@example.com"} /></label>
                   <label className="field"><span>Password</span>
                     <div className="passrow">
-                      <input name="password" type={showPassword ? "text" : "password"} autoComplete={authMode === "signup" ? "new-password" : "current-password"} data-testid="password" />
+                      <input name="password" type={showPassword ? "text" : "password"} autoComplete={authMode === "signup" ? "new-password" : "current-password"} autoCapitalize="off" autoCorrect="off" spellCheck={false} data-testid="password" />
                       <button type="button" className="showpass" data-testid="show-password" onClick={() => setShowPassword((value) => !value)}>{showPassword ? "Hide" : "Show"}</button>
                     </div>
                   </label>
                   <div className="err">{error}</div>
-                  <button className="btn yellow" data-testid="auth-submit">{authMode === "signup" ? "Create account" : "Sign in"}</button>
+                  <button className="btn yellow" data-testid="auth-submit" disabled={authBusy}>{authMode === "signup" ? "Create account" : "Sign in"}</button>
                 </form>
               )}
               {authMode === "signin" && <button className="linkish" onClick={() => { setAuthMode("signup"); setError(""); }}>New here? Create an account</button>}
@@ -510,6 +546,7 @@ export function GameApp() {
                 <div className="title outline">Game Lobby</div>
                 <div className="headertools">
                   <button className="btn bluebtn mini" onClick={toggleMute}>{muted ? "Unmute" : "Mute"}</button>
+                  <button className="btn bluebtn mini" data-testid="change-password" onClick={() => { setPasswordOpen(true); setError(""); }}>Password</button>
                   <button className="btn bluebtn mini" onClick={async () => { await api("auth.logout"); writeSession(""); setPlayer(null); setScreen("auth"); }}>Sign out</button>
                   <div className="profile"><div className="avatar" style={{ width: 34, height: 34, background: player.avatar_color, fontSize: 18 }}>{player.display_name.slice(0, 1)}</div><span>Signed in as {player.display_name}</span></div>
                 </div>
@@ -555,6 +592,15 @@ export function GameApp() {
                   {!lobby?.recent.length && <p><span>No matches yet</span><b>—</b></p>}
                 </div>
               </section>
+              {passwordOpen && (
+                <div className="overlay" onClick={() => setPasswordOpen(false)}><form className="dialog" onClick={(e) => e.stopPropagation()} onSubmit={(e) => { e.preventDefault(); submitPassword(new FormData(e.currentTarget)); }}>
+                  <h2>Change password</h2>
+                  <label className="field"><span>Current password</span><input name="currentPassword" type="password" autoComplete="current-password" autoCapitalize="off" autoCorrect="off" spellCheck={false} data-testid="current-password" /></label>
+                  <label className="field"><span>New password</span><input name="newPassword" type="password" autoComplete="new-password" autoCapitalize="off" autoCorrect="off" spellCheck={false} data-testid="new-password" /></label>
+                  <div className="err">{error}</div>
+                  <div className="colors"><button className="btn yellow" data-testid="save-password" disabled={authBusy}>Save password</button><button className="btn bluebtn" type="button" onClick={() => setPasswordOpen(false)}>Cancel</button></div>
+                </form></div>
+              )}
             </>
           )}
 
@@ -580,8 +626,8 @@ export function GameApp() {
                 </div>
               </div>
               <div className="rulegrid">
-                <div>{RULE_ROWS.slice(0, 4).map((row) => <Rule key={row.key} row={row} on={rules[row.key]} onToggle={() => setRules({ ...rules, [row.key]: !rules[row.key] })} />)}</div>
-                <div>{RULE_ROWS.slice(4).map((row) => <Rule key={row.key} row={row} on={rules[row.key]} onToggle={() => setRules({ ...rules, [row.key]: !rules[row.key] })} />)}</div>
+                <div>{RULE_ROWS.slice(0, 5).map((row) => <Rule key={row.key} row={row} on={rules[row.key]} onToggle={() => setRules({ ...rules, [row.key]: !rules[row.key] })} />)}</div>
+                <div>{RULE_ROWS.slice(5).map((row) => <Rule key={row.key} row={row} on={rules[row.key]} onToggle={() => setRules({ ...rules, [row.key]: !rules[row.key] })} />)}</div>
               </div>
               <div className="rulefoot">
                 <div className="themes">
@@ -708,12 +754,12 @@ export function GameApp() {
                 <div className="overlay"><div className="dialog"><h2>Choose a color</h2><div className="colors">{(["red", "yellow", "green", "blue"] as Color[]).map((color) => <button key={color} className="swatch" data-color={color} aria-label={color} style={{ background: color === "yellow" ? "#fbe000" : color === "red" ? "#e90010" : color === "green" ? "#209c32" : "#0060ad" }} onClick={() => tableAction({ action: "play", move: { type: "chooseColor", color } })} />)}</div></div></div>
               )}
               {game.phase === "challenge" && game.turnPlayerId === player.id && (
-                <div className="overlay"><div className="dialog"><h2>Challenge the wild draw-four?</h2><p>A correct challenge draws nothing. A wrong challenge draws six.</p><div className="colors"><button className="btn green" data-testid="draw-penalty" onClick={() => tableAction({ action: "play", move: { type: "acceptDraw" } })}>Draw {Math.max(4, game.pendingDraw)}</button><button className="btn yellow" data-testid="challenge" onClick={() => tableAction({ action: "play", move: { type: "challenge" } })}>Challenge</button></div></div></div>
+                <div className="overlay"><div className="dialog"><h2>Challenge the wild draw-four?</h2><p>A correct challenge makes them draw {Math.max(4, game.pendingDraw)}. A wrong challenge draws {Math.max(4, game.pendingDraw) + 2}.</p><div className="colors"><button className="btn green" data-testid="draw-penalty" onClick={() => tableAction({ action: "play", move: { type: "acceptDraw" } })}>Draw {Math.max(4, game.pendingDraw)}</button><button className="btn yellow" data-testid="challenge" onClick={() => tableAction({ action: "play", move: { type: "challenge" } })}>Challenge</button></div></div></div>
               )}
               {game.phase === "chooseSwap" && game.turnPlayerId === player.id && (
                 <div className="overlay"><div className="dialog"><h2>Swap hands with</h2><div className="colors">{table.seats.filter((s) => s.id !== player.id).map((seat) => <button key={seat.id} className="btn bluebtn" onClick={() => tableAction({ action: "play", move: { type: "chooseSwap", targetId: seat.id } })}>{seat.name}</button>)}</div></div></div>
               )}
-              {game.phase === "drawn" && myTurn && (
+              {game.phase === "drawn" && myTurn && game.rules.mustPlayDrawn === false && (
                 <button className="btn bluebtn keep" onClick={() => tableAction({ action: "play", move: { type: "pass" } })}>Keep card</button>
               )}
               {(table.status === "finished" || game.phase === "ended") && (

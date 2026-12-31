@@ -19,7 +19,7 @@ const seats = [
 ];
 
 function rules( partial: Partial<Rules> = {}): Rules {
-  return { ...DEFAULT_RULES, fastTimer: false, matchLimit: false, identical: false, ...partial };
+  return { ...DEFAULT_RULES, fastTimer: false, matchLimit: false, identical: false, mustPlayDrawn: false, ...partial };
 }
 
 function card(id: string, color: Card["color"], rank: Card["rank"]): Card {
@@ -266,6 +266,8 @@ describe("house rules", () => {
     assert.deepEqual(zero.players[1].hand.map((c) => c.id), ["a2"]);
     assert.deepEqual(zero.players[2].hand.map((c) => c.id), ["b1"]);
     assert.deepEqual(zero.players[0].hand.map((c) => c.id), ["c1", "c2"]);
+    assert.equal(zero.players[1].calledUno, false);
+    assert.equal(zero.unoVulnerableId, "b");
 
     const seven = force(createMatch(seats, rules({ zeroSeven: true }), 1, 1), [
       [card("x", "red", "7"), card("a2", "blue", "1")],
@@ -276,6 +278,89 @@ describe("house rules", () => {
     applyAction(seven, "a", { type: "chooseSwap", targetId: "b" }, 3);
     assert.deepEqual(seven.players[0].hand.map((c) => c.id), ["b1", "b2"]);
     assert.deepEqual(seven.players[1].hand.map((c) => c.id), ["a2"]);
+    assert.equal(seven.players[1].calledUno, false);
+    assert.equal(seven.unoVulnerableId, "b");
+  });
+
+  it("plays a drawn card immediately when that rule is on", () => {
+    const state = force(createMatch(seats, rules({ mustPlayDrawn: true }), 1, 1), [
+      [card("x", "blue", "3")],
+      [card("z", "green", "4")],
+    ], card("t", "red", "9"));
+    state.drawPile = [card("drawn", "red", "5")];
+    applyAction(state, "a", { type: "draw" }, 2);
+    assert.equal(state.discard.at(-1)?.id, "drawn");
+    assert.equal(state.players[0].hand.some((c) => c.id === "drawn"), false);
+    assert.equal(state.phase, "play");
+    assert.equal(state.turnIndex, 1);
+  });
+
+  it("asks only for a color when the forced draw is a wild", () => {
+    const state = force(createMatch(seats, rules({ mustPlayDrawn: true }), 1, 1), [
+      [card("x", "blue", "3")],
+      [card("z", "green", "4")],
+    ], card("t", "red", "9"));
+    state.drawPile = [card("drawn", "wild", "wild")];
+    applyAction(state, "a", { type: "draw" }, 2);
+    assert.equal(state.phase, "chooseColor");
+    assert.equal(state.discard.at(-1)?.id, "drawn");
+    applyAction(state, "a", { type: "chooseColor", color: "blue" }, 3);
+    assert.equal(state.currentColor, "blue");
+    assert.equal(state.turnIndex, 1);
+  });
+
+  it("passes the turn when a forced draw cannot be played", () => {
+    const state = force(createMatch(seats, rules({ mustPlayDrawn: true }), 1, 1), [
+      [card("x", "blue", "3")],
+      [card("z", "green", "4")],
+    ], card("t", "red", "9"));
+    state.drawPile = [card("drawn", "yellow", "5")];
+    applyAction(state, "a", { type: "draw" }, 2);
+    assert.equal(state.players[0].hand.some((c) => c.id === "drawn"), true);
+    assert.equal(state.turnIndex, 1);
+  });
+
+  it("refuses to keep a playable draw when the rule is on", () => {
+    const state = force(createMatch(seats, rules({ mustPlayDrawn: false }), 1, 1), [
+      [card("x", "blue", "3")],
+      [card("z", "green", "4")],
+    ], card("t", "red", "9"));
+    state.drawPile = [card("drawn", "red", "5")];
+    applyAction(state, "a", { type: "draw" }, 2);
+    assert.equal(state.phase, "drawn");
+    state.rules.mustPlayDrawn = true;
+    assert.throws(() => applyAction(state, "a", { type: "pass" }, 3), /Play the card you just drew/);
+  });
+
+  it("auto-plays a forced wild draw on timeout", () => {
+    const state = force(createMatch(seats, rules({ mustPlayDrawn: true, fastTimer: true }), 1, 1), [
+      [card("x", "blue", "3")],
+      [card("z", "green", "4")],
+    ], card("t", "red", "9"));
+    state.drawPile = [card("drawn", "wild", "wild")];
+    applyAction(state, "a", { type: "draw" }, 2);
+    assert.equal(state.phase, "chooseColor");
+    state.turnDeadline = 10;
+    assert.equal(tick(state, 11), true);
+    assert.equal(state.phase, "play");
+    assert.equal(state.turnIndex, 1);
+  });
+
+  it("charges the full stacked wild-four penalty after a challenge", () => {
+    const state = force(createMatch(seats, rules({ challenge: true, stackDraw: true }), 1, 1), [
+      [card("x", "wild", "wild4"), card("keep", "red", "2")],
+      [card("z", "wild", "wild4"), card("w", "blue", "1")],
+    ], card("t", "red", "9"));
+    applyAction(state, "a", { type: "play", cardIds: ["x"], color: "blue" }, 2);
+    assert.equal(state.phase, "challenge");
+    applyAction(state, "b", { type: "play", cardIds: ["z"] }, 3);
+    assert.equal(state.phase, "chooseColor");
+    applyAction(state, "b", { type: "chooseColor", color: "green" }, 4);
+    assert.equal(state.pendingDraw, 8);
+    assert.equal(state.phase, "challenge");
+    const before = state.players[1].hand.length;
+    applyAction(state, "a", { type: "challenge" }, 5);
+    assert.equal(state.players[1].hand.length, before + 8);
   });
 });
 
@@ -314,6 +399,18 @@ describe("last card, timers, and hidden hands", () => {
     assert.notEqual(state.turnIndex, 0);
   });
 
+  it("records a tie when timed scores match", () => {
+    const state = force(createMatch(seats, rules({ matchLimit: true }), 1, 1), [
+      [card("x", "blue", "3")],
+      [card("z", "green", "3")],
+    ], card("t", "red", "9"));
+    state.matchDeadline = 5;
+    assert.equal(tick(state, 6), true);
+    assert.equal(state.phase, "ended");
+    assert.equal(state.winnerIds.length, 2);
+    assert.equal(state.winnerId, null);
+  });
+
   it("ends a timed match with the fewest points, then fewest cards", () => {
     const state = force(createMatch(seats, rules({ matchLimit: true }), 1_000, 1), [
       [card("x", "red", "9")],
@@ -342,7 +439,7 @@ describe("last card, timers, and hidden hands", () => {
 describe("full matches", () => {
   function playOut(count: number, seed: number) {
     const table = Array.from({ length: count }, (_, i) => ({ id: `p${i}`, name: `P${i}` }));
-    const state = createMatch(table, rules({ identical: true, stackDraw: true, challenge: true }), 1, seed);
+    const state = createMatch(table, rules({ identical: true, stackDraw: true, challenge: true, mustPlayDrawn: true }), 1, seed);
     let now = 10;
     let guard = 0;
     while (state.phase !== "ended" && guard++ < 4000) {

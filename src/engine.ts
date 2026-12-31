@@ -18,6 +18,7 @@ export type Rules = {
   jumpIn: boolean;
   zeroSeven: boolean;
   sameNumber: boolean;
+  mustPlayDrawn: boolean;
 };
 
 export const DEFAULT_RULES: Rules = {
@@ -29,6 +30,7 @@ export const DEFAULT_RULES: Rules = {
   jumpIn: false,
   zeroSeven: false,
   sameNumber: false,
+  mustPlayDrawn: true,
 };
 
 export const COLORS: Color[] = ["red", "yellow", "green", "blue"];
@@ -360,8 +362,10 @@ function afterPlayEffects(state: GameState, player: PlayerState, played: Card[],
     for (let i = 0; i < state.players.length; i++) {
       const from = step(state, i, state.players.length - 1);
       state.players[i].hand = hands[from];
-      state.players[i].calledUno = state.players[i].hand.length === 1 && state.players[i].calledUno;
+      state.players[i].calledUno = false;
     }
+    const exposed = state.players.find((item) => item.hand.length === 1);
+    state.unoVulnerableId = exposed?.id ?? null;
     state.lastEvent = `${player.name} played 0 — hands passed`;
   }
 
@@ -523,8 +527,9 @@ export function applyAction(state: GameState, playerId: string, action: Action, 
     const mine = player.hand;
     player.hand = target.hand;
     target.hand = mine;
-    player.calledUno = player.hand.length === 1;
-    target.calledUno = target.hand.length === 1;
+    player.calledUno = false;
+    target.calledUno = false;
+    state.unoVulnerableId = player.hand.length === 1 ? player.id : target.hand.length === 1 ? target.id : null;
     state.swapPlayerId = null;
     state.lastEvent = `${player.name} swapped with ${target.name}`;
     state.turnIndex = playerIndex(state, playerId);
@@ -540,8 +545,9 @@ export function applyAction(state: GameState, playerId: string, action: Action, 
     const info = state.challenge;
     const offender = state.players.find((p) => p.id === info.offenderId)!;
     if (action.type === "challenge") {
+      const penalty = state.pendingDraw || info.stacked;
       if (info.hadMatch) {
-        drawCards(state, offender, info.stacked);
+        drawCards(state, offender, penalty);
         state.pendingDraw = 0;
         state.pendingKind = null;
         state.challenge = null;
@@ -550,11 +556,11 @@ export function applyAction(state: GameState, playerId: string, action: Action, 
         state.phase = "play";
         armTurn(state, now);
       } else {
-        drawCards(state, player, info.stacked + 2);
+        drawCards(state, player, penalty + 2);
         state.pendingDraw = 0;
         state.pendingKind = null;
         state.challenge = null;
-        state.lastEvent = `${player.name} challenged and drew ${info.stacked + 2}`;
+        state.lastEvent = `${player.name} challenged and drew ${penalty + 2}`;
         state.turnIndex = playerIndex(state, playerId);
         advance(state, now, 1);
       }
@@ -618,9 +624,13 @@ export function applyAction(state: GameState, playerId: string, action: Action, 
     const drawn = player.hand[player.hand.length - 1];
     state.lastEvent = `${player.name} drew a card`;
     if (drawn && player.hand.length === before + 1 && isPlayable(drawn, state, player.hand)) {
-      state.phase = "drawn";
-      state.drawnCardId = drawn.id;
-      armTurn(state, now);
+      if (state.rules.mustPlayDrawn !== false) {
+        playCards(state, player, [drawn], now, false);
+      } else {
+        state.phase = "drawn";
+        state.drawnCardId = drawn.id;
+        armTurn(state, now);
+      }
     } else {
       advance(state, now, 1);
     }
@@ -630,6 +640,7 @@ export function applyAction(state: GameState, playerId: string, action: Action, 
 
   if (action.type === "pass") {
     if (state.phase !== "drawn") throw new Error("Nothing to pass");
+    if (state.rules.mustPlayDrawn !== false) throw new Error("Play the card you just drew");
     state.lastEvent = `${player.name} kept the drawn card`;
     advance(state, now, 1);
     state.seq++;
@@ -692,8 +703,13 @@ function autoAct(state: GameState, now: number) {
       applyAction(state, actor.id, { type: "draw" }, now, true);
     }
   } catch {
-    state.turnDeadline = now + TURN_MS;
+    armTurn(state, now);
   }
+}
+
+export function playForAway(state: GameState, now: number) {
+  if (state.phase === "ended") return;
+  autoAct(state, now);
 }
 
 export function tick(state: GameState, now: number): boolean {

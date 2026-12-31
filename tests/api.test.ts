@@ -98,9 +98,45 @@ describe("cardtable api", () => {
     const lobby = await call("lobby", {}, legacy.data.session);
     assert.equal(lobby.status, 200, lobby.text);
     const again = await call("auth.login", { email: "oldsteven", password: "table1" });
-    assert.equal(again.status, 401);
-    const byEmail = await call("auth.login", { email: "Steven.Owner@Example.com", password: "table1" });
+    assert.equal(again.status, 200, again.text);
+    const byEmail = await call("auth.login", { email: "  Steven.Owner@Example.com  ", password: "table1" });
     assert.equal(byEmail.status, 200, byEmail.text);
+    const spaced = await call("auth.login", { email: "steven.owner@example.com", password: " table1 " });
+    assert.equal(spaced.status, 200, spaced.text);
+    const hash = await db.query("select password_hash from cardtable.players where id = $1", [id]);
+    assert.equal(hash.rows[0].password_hash, hashRows.rows[0].password_hash);
+  });
+
+  it("signs in converted accounts and lets a signed-in player change password", async () => {
+    await db.query("delete from cardtable.login_attempts");
+    const wrong = await call("auth.login", { email: "OLDSTEVEN", password: "nope!!" });
+    assert.equal(wrong.status, 401);
+    assert.equal(wrong.data.error, "Email, username, or password is wrong.");
+    const caps = await call("auth.login", { username: "OldSteven", password: "table1" });
+    assert.equal(caps.status, 200, caps.text);
+
+    const changed = await call("auth.changePassword", { currentPassword: "table1", newPassword: "table2" }, caps.data.session);
+    assert.equal(changed.status, 200, changed.text);
+    const oldPass = await call("auth.login", { email: "steven.owner@example.com", password: "table1" });
+    assert.equal(oldPass.status, 401);
+    const newPass = await call("auth.login", { email: "steven.owner@example.com", password: "table2" });
+    assert.equal(newPass.status, 200, newPass.text);
+
+    const first = await call("auth.login", { email: "steven.owner@example.com", password: "wrong!!" });
+    const second = await call("auth.login", { email: "steven.owner@example.com", password: "wrong!!" });
+    assert.equal(first.status, 401);
+    assert.equal(second.status, 401);
+    const fails = await db.query("select count(*)::int as n from cardtable.login_attempts where username = 'steven.owner@example.com' and not succeeded");
+    assert.equal(fails.rows[0].n, 1);
+
+    for (let i = 0; i < 8; i++) {
+      await call("auth.login", { email: "nobody@example.com", password: "nope!!" });
+      await new Promise((resolve) => setTimeout(resolve, 1100));
+    }
+    const limited = await call("auth.login", { email: "nobody@example.com", password: "table1" });
+    assert.equal(limited.status, 429);
+    assert.match(limited.data.error, /few minutes/i);
+    await db.query("delete from cardtable.login_attempts");
   });
 
   it("rate limits repeated failed logins", async () => {
@@ -108,6 +144,7 @@ describe("cardtable api", () => {
     for (let i = 0; i < 8; i++) {
       const failed = await call("auth.login", { email: "steven@example.com", password: "nope!!" });
       assert.equal(failed.status, 401);
+      await new Promise((resolve) => setTimeout(resolve, 1100));
     }
     const blocked = await call("auth.login", { email: "steven@example.com", password: "table1" });
     assert.equal(blocked.status, 429);
@@ -136,6 +173,14 @@ describe("cardtable api", () => {
     assert.equal(started.status, 200, started.text);
     assert.equal(started.text.includes("game_state"), false);
     assert.ok(started.data.game?.hand?.length > 0);
+    const blocked = await call("table.create", { mode: "duo", maxPlayers: 2 }, guest);
+    assert.equal(blocked.status, 400);
+    assert.match(blocked.data.error, /Return to table/);
+    if (started.data.game.phase === "chooseColor") {
+      const chooser = started.data.game.turnPlayerId === started.data.game.players[0].id ? owner : guest;
+      const chosen = await call("table.action", { code, action: "play", move: { type: "chooseColor", color: "red" } }, chooser);
+      assert.equal(chosen.status, 200, chosen.text);
+    }
 
     const raw = await db.query("select game_state from cardtable.tables where code = $1", [code]);
     const state = raw.rows[0].game_state;
@@ -151,9 +196,10 @@ describe("cardtable api", () => {
       if (player.id !== ownerView.data.game.you) assert.equal(player.hand, undefined);
     }
 
-    const turnId = started.data.game.turnPlayerId as string;
+    const turnId = ownerView.data.game.turnPlayerId as string;
     const actor = turnId === ownerId ? owner : guest;
     const view = turnId === ownerId ? ownerView.data : guestView.data;
+    assert.equal(view.game.phase, "play", JSON.stringify(view.game.phase));
     const cardId = view.game.playableIds[0] || view.game.hand[0].id;
     const move = view.game.playableIds.length
       ? { type: "play", cardIds: [cardId] }
@@ -171,10 +217,8 @@ describe("cardtable api", () => {
   });
 
   it("advances a timed-out turn on the next locked table read", async () => {
-    const ownerLogin = await call("auth.login", { email: "steven@example.com", password: "table1" });
-    const guestLogin = await call("auth.login", { email: "britt@example.com", password: "table1" });
-    const owner = ownerLogin.data.session as string;
-    const guest = guestLogin.data.session as string;
+    const owner = await register("timer-a@example.com", "Timer A");
+    const guest = await register("timer-b@example.com", "Timer B");
     const created = await call("table.create", {
       mode: "duo",
       theme: "midnight",
@@ -195,6 +239,61 @@ describe("cardtable api", () => {
     const ticked = await call("table.get", { code }, owner);
     assert.equal(ticked.status, 200, ticked.text);
     assert.ok(ticked.data.game.seq > beforeSeq || ticked.data.game.turnPlayerId !== beforeTurn, ticked.text);
+  });
+
+  it("keeps a match moving after a player leaves with the turn timer off", async () => {
+    const owner = await register("away-a@example.com", "Away A");
+    const guest = await register("away-b@example.com", "Away B");
+    const created = await call("table.create", {
+      mode: "duo",
+      rules: { fastTimer: false, matchLimit: false },
+    }, owner);
+    const code = created.data.code as string;
+    await call("table.join", { code }, guest);
+    const started = await call("table.action", { code, action: "start" }, owner);
+    assert.equal(started.status, 200, started.text);
+    if (started.data.game.phase === "chooseColor") {
+      const chooser = started.data.game.turnPlayerId === started.data.seats[0].id ? owner : guest;
+      await call("table.action", { code, action: "play", move: { type: "chooseColor", color: "red" } }, chooser);
+    }
+    const before = await call("table.get", { code }, owner);
+    const actorId = before.data.game.turnPlayerId as string;
+    const actor = actorId === before.data.seats.find((seat: { id: string }) => seat.id === actorId)?.id && actorId === (await call("table.get", { code }, owner)).data.game.you
+      ? owner
+      : guest;
+    const leaver = before.data.game.you === actorId ? owner : guest;
+    const watcher = leaver === owner ? guest : owner;
+    const left = await call("table.action", { code, action: "leave" }, leaver);
+    assert.equal(left.status, 200, left.text);
+    const moved = await call("table.get", { code }, watcher);
+    assert.equal(moved.status, 200, moved.text);
+    assert.ok(moved.data.game.seq > before.data.game.seq, moved.text);
+    const returned = await call("table.get", { code }, leaver);
+    assert.equal(returned.status, 200, returned.text);
+  });
+
+  it("starts a rematch after both players vote", async () => {
+    const owner = await register("rematch-a@example.com", "Rematch A");
+    const guest = await register("rematch-b@example.com", "Rematch B");
+    const created = await call("table.create", { mode: "duo", rules: { fastTimer: false, matchLimit: false } }, owner);
+    const code = created.data.code as string;
+    await call("table.join", { code }, guest);
+    const started = await call("table.action", { code, action: "start" }, owner);
+    assert.equal(started.status, 200, started.text);
+    await db.query(
+      `update cardtable.tables
+       set status = 'finished',
+           game_state = jsonb_set(jsonb_set(game_state, '{phase}', '"ended"'), '{winnerId}', to_jsonb(game_state->'players'->0->>'id'))
+       where code = $1`,
+      [code],
+    );
+    const first = await call("table.action", { code, action: "rematch" }, owner);
+    assert.equal(first.status, 200, first.text);
+    assert.equal(first.data.status, "finished");
+    const second = await call("table.action", { code, action: "rematch" }, guest);
+    assert.equal(second.status, 200, second.text);
+    assert.equal(second.data.status, "playing");
+    assert.equal(second.data.game.phase === "play" || second.data.game.phase === "chooseColor", true);
   });
 
   it("denies a browser role any read of the private schema", async () => {

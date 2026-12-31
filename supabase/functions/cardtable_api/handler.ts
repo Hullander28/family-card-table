@@ -3,6 +3,7 @@ import {
   createMatch,
   DEFAULT_RULES,
   handPoints,
+  playForAway,
   tick,
   viewFor,
   assertNoHiddenCards,
@@ -139,7 +140,14 @@ function usernameFromEmail(email: string) {
 }
 
 function validPassword(value: string) {
-  return value.length >= 6 && value.length <= 72;
+  const password = value.trim();
+  return password.length >= 6 && password.length <= 72;
+}
+
+async function passwordMatches(password: string, stored: string) {
+  if (await verifyPassword(password, stored)) return true;
+  const trimmed = password.trim();
+  return trimmed !== password && await verifyPassword(trimmed, stored);
 }
 
 function validDisplayName(value: string) {
@@ -219,6 +227,7 @@ async function loadTable(sql: Sql, code: string, lock = false) {
   if (!table) throw new HttpError("Table not found", 404);
   table.rules = normalizeRules(asJson<Rules>(table.rules as unknown as Rules));
   table.game_state = asJson<GameState>(table.game_state as unknown as GameState);
+  if (table.game_state) table.game_state.rules = normalizeRules(table.game_state.rules);
   table.rematch_votes = asJson<string[]>(table.rematch_votes as unknown as string[]) ?? [];
   table.version = Number(table.version);
   table.max_players = Number(table.max_players);
@@ -275,10 +284,28 @@ async function recordMatch(sql: Sql, table: TableRow, state: GameState) {
   }
 }
 
+function actingPlayerId(state: GameState) {
+  if (state.phase === "chooseColor" && state.wildPlayerId) return state.wildPlayerId;
+  if (state.phase === "chooseSwap" && state.swapPlayerId) return state.swapPlayerId;
+  if (state.phase === "challenge" && state.challenge) return state.challenge.victimId;
+  return state.players[state.turnIndex]?.id ?? null;
+}
+
 async function refresh(sql: Sql, table: TableRow) {
   if (!table.game_state || table.status !== "playing") return table;
   const state = table.game_state;
-  const changed = tick(state, Date.now());
+  let changed = tick(state, Date.now());
+  if (state.rules.fastTimer === false) {
+    const seats = await seatsFor(sql, table.id);
+    let guard = 0;
+    while (state.phase !== "ended" && guard++ < 4) {
+      const actorId = actingPlayerId(state);
+      const seat = seats.find((item) => item.player_id === actorId);
+      if (!seat || Date.now() - new Date(seat.last_seen).getTime() < 30000) break;
+      playForAway(state, Date.now());
+      changed = true;
+    }
+  }
   if (!changed) return table;
   const status = state.phase === "ended" ? "finished" : "playing";
   await saveState(sql, table, state, status, status === "finished" ? [] : table.rematch_votes);
@@ -325,6 +352,25 @@ async function tableView(sql: Sql, player: Player, code: string, after = 0) {
     game,
     events: events.reverse(),
   };
+}
+
+async function activeSeat(sql: Sql, playerId: string, exceptTableId: string | null = null) {
+  const rows = await sql.query<{ code: string; status: string }>(
+    `select t.code, t.status
+     from cardtable.table_seats s
+     join cardtable.tables t on t.id = s.table_id
+     where s.player_id = $1 and t.status in ('waiting', 'playing')
+       and ($2::uuid is null or t.id <> $2::uuid)
+     order by t.updated_at desc limit 1`,
+    [playerId, exceptTableId],
+  );
+  return rows[0] ?? null;
+}
+
+function seatBlockMessage(seat: { code: string; status: string }) {
+  return seat.status === "playing"
+    ? `Return to table ${seat.code} before joining another`
+    : `Leave table ${seat.code} before joining another`;
 }
 
 async function lobbyFor(sql: Sql, player: Player) {
@@ -422,7 +468,7 @@ export async function handle(request: Request, sql: Sql) {
       if (op === "auth.login") {
         const identifier = cleanEmail(String(body.email ?? body.username ?? ""));
         if (!identifier || !validPassword(password)) {
-          throw new HttpError("Enter your email and a password of at least 6 characters.");
+          throw new HttpError("Enter your email or username and a password of at least 6 characters.");
         }
         if (await rateLimited(sql, identifier, ipHash)) {
           throw new HttpError("Too many sign-in attempts. Try again in a few minutes.", 429);
@@ -433,19 +479,31 @@ export async function handle(request: Request, sql: Sql) {
             [identifier],
           )
           : await sql.query<{ id: string; password_hash: string; email: string | null }>(
-            "select id, password_hash, email from cardtable.players where username = $1 and email is null",
+            "select id, password_hash, email from cardtable.players where username = $1",
             [identifier],
           );
-        const ok = !!rows[0] && await verifyPassword(password, rows[0].password_hash);
-        await recordAttempt(sql, identifier, ipHash, ok);
-        if (!ok || !rows[0]) throw new HttpError("Email or password is wrong.", 401);
+        const ok = !!rows[0] && await passwordMatches(password, rows[0].password_hash);
+        if (!ok) {
+          const duplicate = await sql.query(
+            `select 1 from cardtable.login_attempts
+             where username = $1 and ip_hash = $2 and not succeeded
+               and attempted_at > now() - interval '1 second'
+             limit 1`,
+            [identifier, ipHash],
+          );
+          if (!duplicate.length) await recordAttempt(sql, identifier, ipHash, false);
+        } else {
+          await recordAttempt(sql, identifier, ipHash, true);
+        }
+        if (!ok || !rows[0]) throw new HttpError("Email, username, or password is wrong.", 401);
         return json({ ok: true, session: await createSession(sql, rows[0].id) }, 200, origin);
       }
 
       const email = cleanEmail(String(body.email ?? ""));
       const displayName = String(body.displayName ?? "").trim();
+      const storedPassword = password.trim();
       if (!validEmail(email)) throw new HttpError("Enter a valid email address.");
-      if (!validPassword(password)) throw new HttpError("Use a password of at least 6 characters.");
+      if (!validPassword(storedPassword)) throw new HttpError("Use a password of at least 6 characters.");
       if (!validDisplayName(displayName)) throw new HttpError("Enter a display name, up to 18 characters.");
       if (await rateLimited(sql, email, ipHash)) {
         throw new HttpError("Too many sign-in attempts. Try again in a few minutes.", 429);
@@ -465,7 +523,7 @@ export async function handle(request: Request, sql: Sql) {
         await sql.query(
           `insert into cardtable.players (id, username, email, display_name, password_hash, is_owner, avatar_color)
            values ($1, $2, $3, $4, $5, false, $6)`,
-          [id, username, email, displayName, await hashPassword(password), color],
+          [id, username, email, displayName, await hashPassword(storedPassword), color],
         );
       } catch {
         throw new HttpError("That email already has an account. Sign in instead.", 409);
@@ -485,12 +543,30 @@ export async function handle(request: Request, sql: Sql) {
       return json({ ok: true }, 200, origin);
     }
 
+    if (op === "auth.changePassword") {
+      const player = await requirePlayer(sql, request);
+      const currentPassword = String(body.currentPassword ?? "");
+      const newPassword = String(body.newPassword ?? "").trim();
+      if (!validPassword(newPassword)) throw new HttpError("Use a password of at least 6 characters.");
+      const rows = await sql.query<{ password_hash: string }>(
+        "select password_hash from cardtable.players where id = $1",
+        [player.id],
+      );
+      if (!rows[0] || !(await passwordMatches(currentPassword, rows[0].password_hash))) {
+        throw new HttpError("Current password is wrong.", 401);
+      }
+      await sql.query("update cardtable.players set password_hash = $2 where id = $1", [player.id, await hashPassword(newPassword)]);
+      return json({ ok: true }, 200, origin);
+    }
+
     const player = await requirePlayer(sql, request);
     if (!player.email) throw new HttpError("Add your email to keep this account.", 403);
 
     if (op === "lobby") return json(await lobbyFor(sql, player), 200, origin);
 
     if (op === "table.create") {
+      const seated = await activeSeat(sql, player.id);
+      if (seated) throw new HttpError(seatBlockMessage(seated));
       const mode = body.mode === "duo" ? "duo" : "multi";
       const maxPlayers = mode === "duo" ? 2 : Math.min(6, Math.max(3, Number(body.maxPlayers) || 4));
       const theme = ["classic", "midnight", "sunset"].includes(String(body.theme ?? "")) ? String(body.theme) : "classic";
@@ -515,6 +591,8 @@ export async function handle(request: Request, sql: Sql) {
       const table = await loadTable(sql, code, true);
       const seats = await seatsFor(sql, table.id);
       if (!seats.some((seat) => seat.player_id === player.id)) {
+        const elsewhere = await activeSeat(sql, player.id, table.id);
+        if (elsewhere) throw new HttpError(seatBlockMessage(elsewhere));
         if (table.status !== "waiting") throw new HttpError("That table already started");
         if (seats.length >= table.max_players) throw new HttpError("That table is full");
         await sql.query(
@@ -543,7 +621,7 @@ export async function handle(request: Request, sql: Sql) {
       if (action === "leave") {
         if (table.status === "playing") {
           await sql.query(
-            "update cardtable.table_seats set last_seen = now() where table_id = $1 and player_id = $2",
+            "update cardtable.table_seats set last_seen = now() - interval '31 seconds' where table_id = $1 and player_id = $2",
             [table.id, player.id],
           );
         } else {
@@ -572,6 +650,10 @@ export async function handle(request: Request, sql: Sql) {
         return json(await tableView(sql, player, code), 200, origin);
       }
       if (action === "play") {
+        await sql.query(
+          "update cardtable.table_seats set last_seen = now() where table_id = $1 and player_id = $2",
+          [table.id, player.id],
+        );
         await refresh(sql, table);
         if (table.status !== "playing" || !table.game_state) throw new HttpError("No match in progress");
         const seats = await seatsFor(sql, table.id);

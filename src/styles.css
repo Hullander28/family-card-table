@@ -95,13 +95,13 @@ svg { display: block; }
 .counts { display: flex; align-items: center; gap: 6px; }
 .count { width: 32px; height: 32px; border-radius: 7px; background: #235eaa; border: 1.5px solid #1c4d8d; font-size: 15px; font-weight: 1000; }
 .count.on { background: linear-gradient(#fff16a, #ffc915); color: #49350a; border-color: #fff5a6; }
-.rulegrid { position: absolute; left: 16px; top: 121px; width: 812px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
+.rulegrid { position: absolute; left: 16px; top: 116px; width: 812px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
 .rulegrid > div { min-width: 0; }
-.rule { display: flex; align-items: center; justify-content: flex-start; gap: 7px; width: 100%; min-width: 0; height: 45px; margin-bottom: 6px; padding: 5px 8px; border-radius: 10px; background: linear-gradient(#4c9cda, #327dca); border: 1.5px solid #245b9e; text-align: left; }
-.ruleicon { width: 31px; height: 31px; border-radius: 8px; display: flex; align-items: center; justify-content: center; background: #245fa9; flex: none; font-family: "Lilita One", sans-serif; font-size: 15px; color: #fff36e; }
+.rule { display: flex; align-items: center; justify-content: flex-start; gap: 7px; width: 100%; min-width: 0; height: 38px; margin-bottom: 4px; padding: 3px 8px; border-radius: 10px; background: linear-gradient(#4c9cda, #327dca); border: 1.5px solid #245b9e; text-align: left; }
+.ruleicon { width: 28px; height: 28px; border-radius: 8px; display: flex; align-items: center; justify-content: center; background: #245fa9; flex: none; font-family: "Lilita One", sans-serif; font-size: 14px; color: #fff36e; }
 .ruletext { flex: 1; min-width: 0; text-align: left; }
-.ruletext strong { display: block; font-size: 13px; line-height: 1.15; text-align: left; }
-.ruletext small { display: block; font-size: 10.5px; line-height: 1.15; margin-top: 3px; color: #f0f8ff; font-weight: 700; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ruletext strong { display: block; font-size: 12.5px; line-height: 1.1; text-align: left; }
+.ruletext small { display: block; font-size: 10px; line-height: 1.1; margin-top: 2px; color: #f0f8ff; font-weight: 700; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .switch { width: 39px; height: 23px; border-radius: 20px; background: #344655; border: 1.5px solid #1e3442; position: relative; flex: none; }
 .switch:after { content: ""; position: absolute; width: 17px; height: 17px; border-radius: 50%; background: linear-gradient(#fff, #e2e2d8); top: 2px; left: 2px; }
 .switch.on { background: linear-gradient(#a4ef51, #4fc523); border-color: #286e17; }
@@ -178,6 +178,8 @@ svg { display: block; }
 .overlay { position: absolute; inset: 0; z-index: 30; background: #08140688; display: flex; align-items: center; justify-content: center; }
 .dialog { width: 420px; padding: 16px; border-radius: 14px; background: linear-gradient(#4b9ddd, #2b70b9); border: 2px solid #245b9e; text-align: center; }
 .dialog h2 { font: 400 22px/1.1 "Lilita One", sans-serif; margin-bottom: 8px; }
+.dialog .field { text-align: left; }
+.dialog .field input { width: 100%; }
 .colors { display: flex; gap: 10px; justify-content: center; margin-top: 12px; }
 .swatch { width: 64px; height: 64px; border-radius: 14px; border: 3px solid #fff; }
 .emotes { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; }

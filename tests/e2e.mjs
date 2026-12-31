@@ -108,7 +108,8 @@ async function act(page) {
     return "play";
   }
   if (phase === "drawn") {
-    await page.getByText("Keep card").click();
+    if (await page.getByText("Keep card").count()) await page.getByText("Keep card").click();
+    else await page.getByTestId("deck").click();
     await waitForChange(page, before);
     return "keep";
   }
@@ -141,9 +142,17 @@ assert.match(BASE, /\/family-card-table\/$/);
 const browser = await chromium.launch({ headless: true, args: ["--no-sandbox"] });
 try {
   const steven = await fresh(browser);
+  assert.equal(await steven.page.getByTestId("email").getAttribute("autocapitalize"), "off");
+  assert.equal(await steven.page.getByTestId("email").getAttribute("autocorrect"), "off");
+  assert.equal(await steven.page.getByTestId("email").getAttribute("autocomplete"), "username");
+  assert.equal(await steven.page.getByTestId("password").getAttribute("autocapitalize"), "off");
+  assert.equal(await steven.page.getByTestId("password").getAttribute("autocomplete"), "current-password");
   await steven.page.getByText("New here? Create an account").click();
+  assert.equal(await steven.page.getByTestId("email").getAttribute("autocomplete"), "email");
+  assert.equal(await steven.page.getByTestId("email").getAttribute("autocapitalize"), "off");
   await steven.page.getByTestId("show-password").click();
   assert.equal(await steven.page.getByTestId("password").getAttribute("type"), "text");
+  assert.equal(await steven.page.getByTestId("password").getAttribute("autocapitalize"), "off");
   await createAccount(steven.page, { email: "steven@example.com", password: "table1", displayName: "Steven" });
   await steven.page.getByText("Game Lobby").waitFor();
 
@@ -155,6 +164,7 @@ try {
   await steven.page.getByTestId("create-table").click();
   await steven.page.getByText("Table Rules").waitFor();
   await disableTimers(steven.page);
+  assert.equal(await steven.page.locator("button.rule", { hasText: "Must play a drawn card" }).locator(".state").innerText(), "ON");
   await steven.page.getByTestId("confirm-create").click();
   await steven.page.getByTestId("waiting-code").waitFor();
   const duoCode = (await steven.page.getByTestId("waiting-code").innerText()).trim();
