@@ -128,17 +128,32 @@ export function GameApp() {
   const drag = useRef<{ id: string; x: number; y: number } | null>(null);
   const resumeTried = useRef(false);
   const lastTurn = useRef("");
+  const tablePoll = useRef({ stop: false, inflight: Promise.resolve() });
+  const shellRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const fit = () => {
       const vv = window.visualViewport;
       const width = vv?.width ?? window.innerWidth;
       const height = vv?.height ?? window.innerHeight;
-      setScale(Math.min(width / 844, height / 390));
+      const shell = shellRef.current;
+      if (shell) {
+        shell.style.top = `${vv?.offsetTop ?? 0}px`;
+        shell.style.left = `${vv?.offsetLeft ?? 0}px`;
+        shell.style.width = `${width}px`;
+        shell.style.height = `${height}px`;
+        shell.style.right = "auto";
+        shell.style.bottom = "auto";
+      }
+      const style = shell ? getComputedStyle(shell) : null;
+      const padX = style ? (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0) : 0;
+      const padY = style ? (parseFloat(style.paddingTop) || 0) + (parseFloat(style.paddingBottom) || 0) : 0;
+      setScale(Math.min(Math.max(0, width - padX) / 844, Math.max(0, height - padY) / 390));
     };
     fit();
     window.addEventListener("resize", fit);
     window.visualViewport?.addEventListener("resize", fit);
+    window.visualViewport?.addEventListener("scroll", fit);
     const clock = window.setInterval(() => setNow(Date.now()), 250);
     setMuted(localStorage.getItem("card-table-muted") === "1");
     if ("serviceWorker" in navigator) navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`).catch(() => undefined);
@@ -160,6 +175,7 @@ export function GameApp() {
     return () => {
       window.removeEventListener("resize", fit);
       window.visualViewport?.removeEventListener("resize", fit);
+      window.visualViewport?.removeEventListener("scroll", fit);
       window.clearInterval(clock);
     };
   }, []);
@@ -175,34 +191,44 @@ export function GameApp() {
 
   useEffect(() => {
     if (!table?.code || screen !== "table") return;
-    let stop = false;
-    const load = () => api("table.get", { code: table.code }).then((data: TableView) => {
-      if (stop) return;
-      setTable((cur) => {
-        if (cur && cur.code === data.code && cur.version === data.version && cur.events.at(-1)?.id === data.events.at(-1)?.id) {
-          return { ...cur, seats: data.seats, rematchVotes: data.rematchVotes, status: data.status };
-        }
-        return data;
-      });
-      const fresh = data.events.filter((event) => Number(event.id) > seenEvents.current);
-      if (fresh.length) {
-        seenEvents.current = Math.max(seenEvents.current, ...data.events.map((event) => Number(event.id)));
-        for (const event of fresh) {
-          if (event.kind === "emote" || event.kind === "chat") {
-            const id = `${event.id}`;
-            setFloats((cur) => [...cur, { id, text: event.payload.text, x: 360, y: 168 }]);
-            window.setTimeout(() => setFloats((cur) => cur.filter((item) => item.id !== id)), 1800);
+    const gate = { stop: false, inflight: Promise.resolve() };
+    tablePoll.current = gate;
+    const code = table.code;
+    const load = () => {
+      gate.inflight = gate.inflight.catch(() => undefined).then(async () => {
+        if (gate.stop) return;
+        try {
+          const data: TableView = await api("table.get", { code });
+          if (gate.stop) return;
+          setTable((cur) => {
+            if (cur && cur.code === data.code && cur.version === data.version && cur.events.at(-1)?.id === data.events.at(-1)?.id) {
+              return { ...cur, seats: data.seats, rematchVotes: data.rematchVotes, status: data.status };
+            }
+            return data;
+          });
+          const fresh = data.events.filter((event) => Number(event.id) > seenEvents.current);
+          if (fresh.length) {
+            seenEvents.current = Math.max(seenEvents.current, ...data.events.map((event) => Number(event.id)));
+            for (const event of fresh) {
+              if (event.kind === "emote" || event.kind === "chat") {
+                const id = `${event.id}`;
+                setFloats((cur) => [...cur, { id, text: event.payload.text, x: 360, y: 168 }]);
+                window.setTimeout(() => setFloats((cur) => cur.filter((item) => item.id !== id)), 1800);
+              }
+            }
           }
+        } catch {
+          // A later poll retries. Leaving stops this loop before the seat is removed.
         }
-      }
-    }).catch(() => undefined);
+      });
+    };
     load();
     const id = window.setInterval(load, 1000);
     const onVis = () => { if (document.visibilityState === "visible") load(); };
     document.addEventListener("visibilitychange", onVis);
     window.addEventListener("focus", load);
     return () => {
-      stop = true;
+      gate.stop = true;
       window.clearInterval(id);
       document.removeEventListener("visibilitychange", onVis);
       window.removeEventListener("focus", load);
@@ -348,6 +374,24 @@ export function GameApp() {
     }
   }
 
+  async function leaveTable() {
+    if (!table) return;
+    const code = table.code;
+    const gate = tablePoll.current;
+    gate.stop = true;
+    await gate.inflight.catch(() => undefined);
+    try {
+      await api("table.action", { code, action: "leave" });
+      setError("");
+      setMenu(false);
+      setTable(null);
+      setScreen("lobby");
+    } catch (err) {
+      gate.stop = false;
+      setError(err instanceof Error ? err.message : "Could not leave");
+    }
+  }
+
   function playCard(card: Card) {
     if (!game) return;
     const jumping = game.rules.jumpIn && game.turnPlayerId !== player?.id && game.playableIds.includes(card.id);
@@ -414,7 +458,7 @@ export function GameApp() {
   return (
     <>
       <div className="rotate"><div><strong>Rotate your phone</strong><span>This table is played in landscape.</span></div></div>
-      <div className="shell">
+      <div className="shell" ref={shellRef}>
         <div className={`stage theme-${shownTheme}`} style={{ transform: `scale(${scale})` }} data-screen={screen}>
           <img className="bg" src={background} alt="" />
           {(screen === "lobby" || screen === "rules" || screen === "auth") && <div className="dim" />}
@@ -445,10 +489,10 @@ export function GameApp() {
                   {authMode === "signup" && <label className="field"><span>Display name</span><input name="displayName" autoComplete="nickname" data-testid="display-name" /></label>}
                   <label className="field"><span>Email</span><input name="email" autoComplete="email" data-testid="email" placeholder={authMode === "signin" ? "Email" : "you@example.com"} /></label>
                   <label className="field"><span>Password</span>
-                    <span className="passrow">
+                    <div className="passrow">
                       <input name="password" type={showPassword ? "text" : "password"} autoComplete={authMode === "signup" ? "new-password" : "current-password"} data-testid="password" />
                       <button type="button" className="showpass" data-testid="show-password" onClick={() => setShowPassword((value) => !value)}>{showPassword ? "Hide" : "Show"}</button>
-                    </span>
+                    </div>
                   </label>
                   <div className="err">{error}</div>
                   <button className="btn yellow" data-testid="auth-submit">{authMode === "signup" ? "Create account" : "Sign in"}</button>
@@ -555,7 +599,7 @@ export function GameApp() {
             <>
               <header className="header">
                 <div className="title outline">Waiting Room</div>
-                <button className="btn bluebtn mini" onClick={async () => { await tableAction({ action: "leave" }); setTable(null); setScreen("lobby"); }}>Leave</button>
+                <button className="btn bluebtn mini" onClick={() => leaveTable()}>Leave</button>
               </header>
               <section className="panel waitpanel">
                 <div className="sectiontitle outline" style={{ textAlign: "center" }}>TABLE CODE</div>
@@ -679,7 +723,7 @@ export function GameApp() {
                   {game.scores?.map((row) => <p key={row.id}>{row.name}: {row.points} points · {row.cards} cards</p>)}
                   <div className="colors">
                     <button className="btn yellow" data-testid="rematch" onClick={() => tableAction({ action: "rematch" })}>{table.rematchVotes.includes(player.id) ? "Waiting for rematch" : "Rematch"}</button>
-                    <button className="btn bluebtn" data-testid="to-lobby" onClick={async () => { await tableAction({ action: "leave" }); setTable(null); setScreen("lobby"); }}>Lobby</button>
+                    <button className="btn bluebtn" data-testid="to-lobby" onClick={() => leaveTable()}>Lobby</button>
                   </div>
                 </div></div>
               )}
@@ -691,7 +735,7 @@ export function GameApp() {
                   </div>
                   <div className="colors">
                     <button className="btn yellow" onClick={toggleMute}>{muted ? "Unmute" : "Mute"}</button>
-                    <button className="btn bluebtn" onClick={async () => { setMenu(false); await tableAction({ action: "leave" }); setTable(null); setScreen("lobby"); }}>Lobby</button>
+                    <button className="btn bluebtn" onClick={() => leaveTable()}>Lobby</button>
                   </div>
                 </div></div>
               )}

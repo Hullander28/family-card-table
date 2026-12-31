@@ -6,7 +6,7 @@
 @font-face { font-family: Poppins; src: url("/family-card-table/fonts/poppins-latin-900-normal.woff2") format("woff2"); font-weight: 900; font-display: swap; }
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
-html, body { height: 100%; overflow: hidden; background: #10200c; }
+html, body { height: 100%; overflow: hidden; background: #10200c; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 body { font-family: Nunito, sans-serif; font-weight: 800; color: #fff; -webkit-font-smoothing: antialiased; }
 button, input { font-family: inherit; color: inherit; }
 button { border: 0; background: none; cursor: pointer; }
@@ -55,8 +55,8 @@ svg { display: block; }
 .bluebtn { background: linear-gradient(#75c9f5, #419fe0 30%, #287fc9); border-color: #174e91; text-shadow: 0 2px 0 #154c88; box-shadow: inset 0 2px 1px #fff8, 0 3px 0 #164b87, 0 5px 6px #0005; }
 .backbtn { width: 39px; height: 36px; display: flex; align-items: center; justify-content: center; border-radius: 10px; background: #23391dcc; border: 1px solid #ffffff30; }
 
-.modearea { left: 20px; top: 65px; width: 496px; height: 318px; padding: 10px 15px 14px; }
-.records { left: 530px; top: 65px; width: 294px; height: 307px; padding: 15px 13px; }
+.modearea { left: 20px; top: 65px; width: 496px; height: 318px; padding: 10px 15px 14px; overflow-x: hidden; overflow-y: auto; }
+.records { left: 530px; top: 65px; width: 294px; height: 307px; padding: 15px 13px; overflow-x: hidden; overflow-y: auto; }
 .modegrid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 10px; }
 .mode { position: relative; height: 100px; border-radius: 12px; border: 2px solid #205b9e; background: linear-gradient(#3988ce, #276bb0); box-shadow: inset 0 1px 0 #ffffff55, 0 3px 0 #204e87; overflow: hidden; }
 .modeart { position: absolute; left: 0; right: 0; top: 0; height: 78px; transform: translateY(-2px) scale(.78); transform-origin: 50% 0; pointer-events: none; }
@@ -116,13 +116,14 @@ svg { display: block; }
 .authcard { position: absolute; left: 112px; top: 8px; width: 620px; height: 374px; padding: 10px 26px 8px; z-index: 4; }
 .authcard h1 { font: 400 30px/1 "Lilita One", sans-serif; text-align: center; margin-bottom: 3px; }
 .authcard p { font-size: 14px; text-align: center; margin-bottom: 4px; }
-.field { display: block; margin: 4px 0; }
-.field span { display: block; font-size: 14px; margin-bottom: 3px; }
-.field input { width: 100%; height: 40px; border-radius: 10px; border: 2px solid #1e508c; padding: 0 12px; font: inherit; font-size: 16px; color: #24301c; background: #fffdf0; }
-.passrow { display: flex; gap: 8px; align-items: center; width: 100%; }
-.passrow input { flex: 1; width: auto; min-width: 0; }
-.showpass { height: 40px; min-width: 78px; border-radius: 10px; background: #1e508c; color: #fff; font-size: 14px; }
-.authcard .btn { width: 100%; height: 42px; margin-top: 6px; font-size: 20px; }
+.authcard form { width: 100%; }
+.field { display: block; width: 100%; margin: 4px 0; }
+.field > span { display: block; font-size: 14px; margin-bottom: 3px; }
+.field input { display: block; width: 100%; height: 40px; border-radius: 10px; border: 2px solid #1e508c; padding: 0 12px; font: inherit; font-size: 16px; color: #24301c; background: #fffdf0; }
+.passrow { display: flex; gap: 8px; align-items: stretch; width: 100%; }
+.passrow input { flex: 1 1 auto; width: auto; min-width: 0; }
+.showpass { flex: 0 0 78px; width: 78px; height: 40px; border-radius: 10px; background: #1e508c; color: #fff; font-size: 14px; }
+.authcard .btn { display: flex; width: 100%; height: 42px; margin-top: 6px; font-size: 20px; }
 .err { color: #ffe08a; font-size: 14px; text-align: center; min-height: 16px; }
 .linkish { display: block; width: 100%; margin-top: 4px; font-size: 15px; text-decoration: underline; }
 .authnote { font-size: 13px; text-align: center; margin-top: 4px; }
