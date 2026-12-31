@@ -400,6 +400,33 @@ describe("house rules", () => {
     assert.equal(short.turnDeadline, 11_000);
   });
 
+  it("holds the first turn until the opening countdown ends", () => {
+    const state = createMatch(seats, rules({ turnSeconds: 30, fastTimer: true }), 1_000, 1, 2800);
+    assert.equal(state.readyAt, 3800);
+    assert.equal(state.turnDeadline, null);
+    assert.throws(() => applyAction(state, state.players[state.turnIndex].id, { type: "draw" }, 2_000), /starting/);
+    assert.equal(tick(state, 3800), true);
+    assert.equal(state.readyAt, 0);
+    assert.equal(state.turnDeadline, 33_800);
+  });
+
+  it("reveals leftover hands only after the round ends", () => {
+    const state = createMatch(seats, rules(), 1, 1);
+    state.players[0].hand = [{ id: "a1", color: "red", rank: "1" }];
+    state.players[1].hand = [{ id: "b9", color: "blue", rank: "9" }, { id: "b2", color: "red", rank: "2" }];
+    state.discard = [{ id: "top", color: "red", rank: "5" }];
+    state.currentColor = "red";
+    state.turnIndex = 0;
+    state.direction = 1;
+    state.phase = "play";
+    state.pendingDraw = 0;
+    applyAction(state, "a", { type: "play", cardIds: ["a1"] }, 10);
+    const view = viewFor(state, "a");
+    assert.equal(view.phase, "ended");
+    assert.equal(view.scores?.[1].hand.some((card) => card.id === "b9"), true);
+    assert.equal(view.scores?.[1].points, 11);
+  });
+
   it("sorts a hand by color, then rank, with wilds last", () => {
     const sorted = sortHand([
       card("w", "wild", "wild4"),

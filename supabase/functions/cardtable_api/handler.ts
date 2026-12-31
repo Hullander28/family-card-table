@@ -576,7 +576,7 @@ export async function handle(request: Request, sql: Sql) {
       if (seated) throw new HttpError(seatBlockMessage(seated));
       const mode = body.mode === "duo" ? "duo" : "multi";
       const maxPlayers = mode === "duo" ? 2 : Math.min(6, Math.max(3, Number(body.maxPlayers) || 4));
-      const theme = ["classic", "midnight", "sunset"].includes(String(body.theme ?? "")) ? String(body.theme) : "classic";
+      const theme = ["classic", "midnight", "sunset", "wood"].includes(String(body.theme ?? "")) ? String(body.theme) : "wood";
       const id = crypto.randomUUID();
       let code = newCode(6);
       for (let i = 0; i < 5; i++) {
@@ -652,7 +652,7 @@ export async function handle(request: Request, sql: Sql) {
         const minimum = table.mode === "duo" ? 2 : 3;
         if (seats.length < minimum) throw new HttpError(`Need at least ${minimum} players`);
         if (table.mode === "duo" && seats.length !== 2) throw new HttpError("A 2-player table needs exactly 2 players");
-        const state = createMatch(seats.map((seat) => ({ id: seat.player_id, name: seat.display_name })), table.rules, Date.now());
+        const state = createMatch(seats.map((seat) => ({ id: seat.player_id, name: seat.display_name })), table.rules, Date.now(), Date.now() >>> 0, 2800);
         await saveState(sql, table, state, "playing", []);
         return json(await tableView(sql, player, code), 200, origin);
       }
@@ -682,7 +682,7 @@ export async function handle(request: Request, sql: Sql) {
         if (!seats.some((seat) => seat.player_id === player.id)) throw new HttpError("You are not at this table", 403);
         const votes = Array.from(new Set([...(table.rematch_votes ?? []), player.id]));
         if (votes.length >= seats.length && seats.length >= (table.mode === "duo" ? 2 : 3)) {
-          const state = createMatch(seats.map((seat) => ({ id: seat.player_id, name: seat.display_name })), table.rules, Date.now());
+          const state = createMatch(seats.map((seat) => ({ id: seat.player_id, name: seat.display_name })), table.rules, Date.now(), Date.now() >>> 0, 2800);
           await saveState(sql, table, state, "playing", []);
         } else {
           await saveState(sql, table, table.game_state, "finished", votes);
@@ -691,7 +691,7 @@ export async function handle(request: Request, sql: Sql) {
       }
       if (action === "theme") {
         const theme = String(body.theme ?? "");
-        if (!["classic", "midnight", "sunset"].includes(theme)) throw new HttpError("Unknown theme");
+        if (!["classic", "midnight", "sunset", "wood"].includes(theme)) throw new HttpError("Unknown theme");
         if (table.host_id !== player.id) throw new HttpError("Only the host can change the table theme");
         await sql.query(
           "update cardtable.tables set theme = $2, version = version + 1, updated_at = now() where id = $1",

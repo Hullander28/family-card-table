@@ -21,49 +21,44 @@ export function DeckStack() {
   );
 }
 
-export function DirectionArrows({ direction }: { direction: 1 | -1 }) {
+export function DirectionArrows({ direction, aim }: { direction: 1 | -1; aim: number }) {
   return (
-    <svg width="844" height="390" viewBox="0 0 844 390" aria-hidden style={{ transform: direction === 1 ? undefined : "scaleX(-1)", transformOrigin: "422px 195px" }}>
+    <svg className="arrowsvg" width="844" height="390" viewBox="0 0 844 390" aria-hidden style={{ transform: `rotate(${aim}deg) scaleX(${direction === 1 ? 1 : -1})`, transformOrigin: "430px 196px" }}>
       <defs>
-        <linearGradient id="ay" x1="0" y1="0" x2="0" y2="1">
-          <stop stopColor="#f5c900" stopOpacity=".65" />
-          <stop offset=".5" stopColor="#ffe600" stopOpacity=".9" />
-          <stop offset="1" stopColor="#e5f51b" />
+        <linearGradient id="ay" x1="0" y1="0" x2="1" y2="1">
+          <stop stopColor="#fff8c8" stopOpacity=".18" />
+          <stop offset=".5" stopColor="#ffe14a" stopOpacity=".62" />
+          <stop offset="1" stopColor="#ffd000" stopOpacity=".88" />
         </linearGradient>
       </defs>
-      <path d="M351 253C327 235 321 207 330 184C340 161 356 151 373 147L371 139L398 140L394 162L387 156C365 160 348 174 340 193C330 215 336 236 351 253Z" fill="url(#ay)" stroke="#ffe91d" strokeWidth="2" strokeLinejoin="round" />
-      <path d="M484 148C508 163 522 183 520 207C518 231 499 244 480 249L480 257L454 257L460 235L468 241C490 235 507 223 512 204C517 184 503 164 484 148Z" fill="url(#ay)" stroke="#ffe91d" strokeWidth="2" strokeLinejoin="round" opacity=".88" />
-      <g fill="#fffbd0">
-        <path d="M351 139l1.5 4 4 1.5-4 1.5-1.5 4-1.5-4-4-1.5 4-1.5z" />
-        <path d="M501 229l1 3 3 1-3 1-1 3-1-3-3-1 3-1z" />
-        <circle cx="466" cy="140" r="1.5" />
-      </g>
+      <path d="M358 132C396 116 456 116 494 134C518 146 530 164 532 182L552 170L544 204L512 196L524 188C520 172 508 158 486 148C454 132 404 132 372 146Z" fill="url(#ay)" />
+      <path d="M494 248C456 264 396 264 358 246C334 234 322 216 320 198L300 210L308 176L340 184L328 192C332 208 344 222 366 232C398 248 448 248 480 234Z" fill="url(#ay)" />
     </svg>
   );
 }
 
 export function CallButtonArt() {
   return (
-    <svg width="85" height="86" viewBox="0 0 85 86" aria-hidden>
+    <svg width="108" height="108" viewBox="0 0 108 108" aria-hidden>
       <defs>
-        <radialGradient id="callred" cx="40%" cy="25%" r="75%">
-          <stop stopColor="#ff6960" />
-          <stop offset=".45" stopColor="#f22d29" />
-          <stop offset="1" stopColor="#b9080e" />
+        <radialGradient id="callred" cx="38%" cy="28%" r="72%">
+          <stop stopColor="#ff8a78" />
+          <stop offset=".42" stopColor="#f0231c" />
+          <stop offset="1" stopColor="#9d070c" />
         </radialGradient>
         <linearGradient id="callbase" x2="0" y2="1">
           <stop stopColor="#fff" />
-          <stop offset="1" stopColor="#aebfc9" />
+          <stop offset="1" stopColor="#c5ced4" />
         </linearGradient>
       </defs>
-      <ellipse cx="42.5" cy="49" rx="40" ry="32" fill="url(#callbase)" stroke="#65717a" />
-      <ellipse cx="42.5" cy="40" rx="40" ry="32" fill="#f5f5ef" />
-      <ellipse cx="42.5" cy="44" rx="34" ry="28" fill="#99060c" />
-      <ellipse cx="42.5" cy="37" rx="34" ry="28" fill="url(#callred)" stroke="#ff8a70" />
-      <path d="M20 22Q32 10 48 13" fill="none" stroke="#ffd0bd" opacity=".65" strokeWidth="3" strokeLinecap="round" />
-      <text x="42" y="28" textAnchor="middle" transform="rotate(-12 42 28)" fontFamily="Nunito" fontWeight="1000" fontSize="13" fill="#fff" stroke="#8e0808" strokeWidth="1.5" paintOrder="stroke">CALL</text>
-      <g transform="rotate(-18 42 45)">
-        <text x="42" y="54" textAnchor="middle" fontFamily="Lilita One" fontSize="29" letterSpacing="-1" fill="#ffe600" stroke="#111" strokeWidth="4.5" paintOrder="stroke" strokeLinejoin="round">UNO</text>
+      <ellipse cx="54" cy="62" rx="48" ry="38" fill="url(#callbase)" stroke="#6d7880" />
+      <ellipse cx="54" cy="50" rx="48" ry="38" fill="#f7f7f2" />
+      <ellipse cx="54" cy="56" rx="40" ry="32" fill="#8d060b" />
+      <ellipse cx="54" cy="46" rx="40" ry="32" fill="url(#callred)" stroke="#ffb0a0" />
+      <path d="M28 30Q42 16 64 20" fill="none" stroke="#ffe1d6" opacity=".8" strokeWidth="4" strokeLinecap="round" />
+      <g transform="rotate(-16 54 52)">
+        <text x="55" y="60" textAnchor="middle" fontFamily="Lilita One" fontSize="34" letterSpacing="-1" fill="#3a2200">UNO</text>
+        <text x="53" y="57" textAnchor="middle" fontFamily="Lilita One" fontSize="34" letterSpacing="-1" fill="#ffe14a" stroke="#5a3200" strokeWidth="1.4" paintOrder="stroke">UNO</text>
       </g>
     </svg>
   );

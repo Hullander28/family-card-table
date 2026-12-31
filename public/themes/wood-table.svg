@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 844 390" width="844" height="390">
+  <defs>
+    <radialGradient id="floor" cx="50%" cy="42%" r="70%">
+      <stop offset="0" stop-color="#6b4428"/>
+      <stop offset="1" stop-color="#2a180e"/>
+    </radialGradient>
+    <radialGradient id="felt" cx="50%" cy="45%" r="62%">
+      <stop offset="0" stop-color="#c4894a"/>
+      <stop offset="0.55" stop-color="#a56a34"/>
+      <stop offset="1" stop-color="#7a4a22"/>
+    </radialGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#e2b57a"/>
+      <stop offset="0.45" stop-color="#b5793c"/>
+      <stop offset="1" stop-color="#6d3e1c"/>
+    </linearGradient>
+    <pattern id="grain" width="84" height="18" patternUnits="userSpaceOnUse" patternTransform="rotate(-8)">
+      <path d="M0 4 C 20 1, 40 8, 84 3" fill="none" stroke="#8a5428" stroke-width="1.1" opacity=".35"/>
+      <path d="M0 11 C 24 14, 50 7, 84 12" fill="none" stroke="#f0c48a" stroke-width="0.8" opacity=".22"/>
+    </pattern>
+  </defs>
+  <rect width="844" height="390" fill="url(#floor)"/>
+  <ellipse cx="422" cy="214" rx="392" ry="168" fill="#3a2214"/>
+  <ellipse cx="422" cy="206" rx="378" ry="158" fill="url(#rim)"/>
+  <ellipse cx="422" cy="202" rx="352" ry="144" fill="url(#felt)"/>
+  <ellipse cx="422" cy="202" rx="352" ry="144" fill="url(#grain)"/>
+  <ellipse cx="422" cy="202" rx="352" ry="144" fill="none" stroke="#f3d2a2" stroke-opacity=".28" stroke-width="3"/>
+  <ellipse cx="422" cy="202" rx="300" ry="118" fill="none" stroke="#6a3d1c" stroke-opacity=".18" stroke-width="10"/>
+</svg>

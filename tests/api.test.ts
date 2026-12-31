@@ -171,6 +171,7 @@ describe("cardtable api", () => {
     assert.equal(joined.status, 200, joined.text);
     const started = await call("table.action", { code, action: "start" }, owner);
     assert.equal(started.status, 200, started.text);
+    await new Promise((resolve) => setTimeout(resolve, 3000));
     assert.equal(started.text.includes("game_state"), false);
     assert.ok(started.data.game?.hand?.length > 0);
     const blocked = await call("table.create", { mode: "duo", maxPlayers: 2 }, guest);
@@ -228,7 +229,9 @@ describe("cardtable api", () => {
     await call("table.join", { code }, guest);
     const started = await call("table.action", { code, action: "start" }, owner);
     assert.equal(started.status, 200, started.text);
-    const beforeTurn = started.data.game.turnPlayerId;
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+    const ready = await call("table.get", { code }, owner);
+    const beforeTurn = ready.data.game.turnPlayerId;
     const beforeSeq = started.data.game.seq;
     await db.query(
       `update cardtable.tables
@@ -252,8 +255,10 @@ describe("cardtable api", () => {
     await call("table.join", { code }, guest);
     const started = await call("table.action", { code, action: "start" }, owner);
     assert.equal(started.status, 200, started.text);
-    if (started.data.game.phase === "chooseColor") {
-      const chooser = started.data.game.turnPlayerId === started.data.seats[0].id ? owner : guest;
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+    const opened = await call("table.get", { code }, owner);
+    if (opened.data.game.phase === "chooseColor") {
+      const chooser = opened.data.game.turnPlayerId === opened.data.seats[0].id ? owner : guest;
       await call("table.action", { code, action: "play", move: { type: "chooseColor", color: "red" } }, chooser);
     }
     const before = await call("table.get", { code }, owner);
@@ -280,6 +285,7 @@ describe("cardtable api", () => {
     await call("table.join", { code }, guest);
     const started = await call("table.action", { code, action: "start" }, owner);
     assert.equal(started.status, 200, started.text);
+    await new Promise((resolve) => setTimeout(resolve, 3000));
     await db.query(
       `update cardtable.tables
        set status = 'finished',

@@ -84,6 +84,7 @@ export type GameState = {
   unoVulnerableId: string | null;
   rules: Rules;
   startedAt: number;
+  readyAt: number;
   turnDeadline: number | null;
   matchDeadline: number | null;
   winnerId: string | null;
@@ -309,6 +310,7 @@ export function createMatch(
   rules: Rules,
   now: number,
   seed = Date.now() >>> 0,
+  introMs = 0,
 ): GameState {
   const state: GameState = {
     players: seats.map((s) => ({ id: s.id, name: s.name, hand: [], calledUno: false })),
@@ -327,6 +329,7 @@ export function createMatch(
     unoVulnerableId: null,
     rules: { ...rules },
     startedAt: now,
+    readyAt: 0,
     turnDeadline: null,
     matchDeadline: rules.matchLimit ? now + MATCH_MS : null,
     winnerId: null,
@@ -344,6 +347,10 @@ export function createMatch(
     }
   }
   applyOpening(state, now);
+  if (introMs > 0) {
+    state.readyAt = now + introMs;
+    state.turnDeadline = null;
+  }
   return state;
 }
 
@@ -473,6 +480,7 @@ function playCards(state: GameState, player: PlayerState, cards: Card[], now: nu
 
 export function applyAction(state: GameState, playerId: string, action: Action, now: number, fromTick = false): GameState {
   if (!fromTick) tick(state, now);
+  if (state.readyAt && now < state.readyAt) throw new Error("Match is starting");
   if (state.phase === "ended") throw new Error("Match is over");
   const player = state.players.find((p) => p.id === playerId);
   if (!player) throw new Error("Not at this table");
@@ -729,12 +737,20 @@ function autoAct(state: GameState, now: number) {
 
 export function playForAway(state: GameState, now: number) {
   if (state.phase === "ended") return;
+  if (state.readyAt && now < state.readyAt) return;
   autoAct(state, now);
 }
 
 export function tick(state: GameState, now: number): boolean {
   if (state.phase === "ended") return false;
   let changed = false;
+  if (state.readyAt && now < state.readyAt) return false;
+  if (state.readyAt && now >= state.readyAt) {
+    state.readyAt = 0;
+    armTurn(state, now);
+    state.seq++;
+    changed = true;
+  }
   if (state.matchDeadline && now >= state.matchDeadline) {
     endByTimer(state);
     state.seq++;
@@ -774,12 +790,13 @@ export type PlayerView = {
   rules: Rules;
   turnDeadline: number | null;
   matchDeadline: number | null;
+  readyAt: number;
   winnerId: string | null;
   winnerIds: string[];
   endReason: "empty" | "timer" | null;
   lastEvent: string;
   seq: number;
-  scores: { id: string; name: string; points: number; cards: number }[] | null;
+  scores: { id: string; name: string; points: number; cards: number; hand: Card[] }[] | null;
 };
 
 export function viewFor(state: GameState, viewerId: string): PlayerView {
@@ -829,6 +846,7 @@ export function viewFor(state: GameState, viewerId: string): PlayerView {
     rules: state.rules,
     turnDeadline: state.turnDeadline,
     matchDeadline: state.matchDeadline,
+    readyAt: state.readyAt ?? 0,
     winnerId: state.winnerId,
     winnerIds: state.winnerIds,
     endReason: state.endReason,
@@ -836,7 +854,7 @@ export function viewFor(state: GameState, viewerId: string): PlayerView {
     seq: state.seq,
     scores:
       state.phase === "ended"
-        ? state.players.map((p) => ({ id: p.id, name: p.name, points: handPoints(p.hand), cards: p.hand.length }))
+        ? state.players.map((p) => ({ id: p.id, name: p.name, points: handPoints(p.hand), cards: p.hand.length, hand: p.hand }))
         : null,
   };
 }
