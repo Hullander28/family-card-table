@@ -8,6 +8,8 @@ const COL: Record<Color, string> = {
 };
 
 let uid = 0;
+const cardCache = new Map<string, string>();
+let backCache = "";
 
 export function cardLabel(card: Card) {
   if (card.rank === "draw2") return "+2";
@@ -63,6 +65,14 @@ function discardIcon(scale = 1) {
 }
 
 export function cardSvg(card: Card) {
+  const cached = cardCache.get(card.id);
+  if (cached) return cached;
+  const html = renderCard(card);
+  cardCache.set(card.id, html);
+  return html;
+}
+
+function renderCard(card: Card) {
   if (card.rank === "discardAll" && card.color !== "wild") {
     const color = COL[card.color];
     const corner = `<g transform="translate(16 22)">${discardIcon(0.42)}</g>`;
@@ -85,5 +95,39 @@ export function cardSvg(card: Card) {
 }
 
 export function backSvg() {
-  return `<svg viewBox="0 0 100 145" xmlns="http://www.w3.org/2000/svg"><rect x="1" y="1" width="98" height="143" rx="10" fill="#fffdf6"/><rect x="5" y="5" width="90" height="135" rx="8" fill="#141414"/><ellipse cx="50" cy="72" rx="30" ry="48" transform="rotate(32 50 72)" fill="#e10600"/><ellipse cx="50" cy="72" rx="30" ry="48" transform="rotate(32 50 72)" fill="none" stroke="#fff" stroke-width="2.4"/><g transform="rotate(-22 50 73)"><text x="51" y="84" text-anchor="middle" font-family="Lilita One, sans-serif" font-size="36" fill="#1a1a1a">UNO</text><text x="49" y="82" text-anchor="middle" font-family="Lilita One, sans-serif" font-size="36" fill="#ffe14a" stroke="#1a1a1a" stroke-width="2.4" paint-order="stroke">UNO</text></g></svg>`;
+  if (!backCache) backCache = `<svg viewBox="0 0 100 145" xmlns="http://www.w3.org/2000/svg"><rect x="1" y="1" width="98" height="143" rx="10" fill="#fffdf6"/><rect x="5" y="5" width="90" height="135" rx="8" fill="#141414"/><ellipse cx="50" cy="72" rx="30" ry="48" transform="rotate(32 50 72)" fill="#e10600"/><ellipse cx="50" cy="72" rx="30" ry="48" transform="rotate(32 50 72)" fill="none" stroke="#fff" stroke-width="2.4"/><g transform="rotate(-22 50 73)"><text x="51" y="84" text-anchor="middle" font-family="Lilita One, sans-serif" font-size="36" fill="#1a1a1a">UNO</text><text x="49" y="82" text-anchor="middle" font-family="Lilita One, sans-serif" font-size="36" fill="#ffe14a" stroke="#1a1a1a" stroke-width="2.4" paint-order="stroke">UNO</text></g></svg>`;
+  return backCache;
+}
+
+let backUrlCache = "";
+
+export function backUrl() {
+  if (!backUrlCache) backUrlCache = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(backSvg())}`;
+  return backUrlCache;
+}
+
+export function warmBackImage() {
+  if (typeof Image === "undefined") return;
+  const img = new Image();
+  img.src = backUrl();
+  void img.decode?.().catch(() => undefined);
+}
+
+const svgUrls = new Map<string, string>();
+
+export function svgUrl(html: string) {
+  const cached = svgUrls.get(html);
+  if (cached) return cached;
+  const url = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(html)}`;
+  svgUrls.set(html, url);
+  return url;
+}
+
+export function warmCardImages(cards: Card[]) {
+  if (typeof Image === "undefined") return;
+  for (const card of cards) {
+    const img = new Image();
+    img.src = svgUrl(cardSvg(card));
+    void img.decode?.().catch(() => undefined);
+  }
 }

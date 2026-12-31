@@ -25,6 +25,10 @@ export function unlockAudio() {
   void loadAudio().then((mod) => mod.unlockAudio());
 }
 
+export function warmAudio() {
+  void loadAudio().then((mod) => mod.warmAudio());
+}
+
 export function audioSettings() {
   return loaded?.audioSettings() ?? {
     musicOn: localStorage.getItem("card-table-music") !== "0",

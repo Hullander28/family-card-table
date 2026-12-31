@@ -72,6 +72,36 @@ function predecode() {
   noiseBuffer(0.07);
 }
 
+function warmGraph() {
+  if (!ctx || !sfxGain) return;
+  const buffer = noiseBuffer(0.05);
+  if (!buffer) return;
+  const src = ctx.createBufferSource();
+  const amp = ctx.createGain();
+  const filter = ctx.createBiquadFilter();
+  filter.type = "highpass";
+  filter.frequency.value = 900;
+  amp.gain.value = 0;
+  src.buffer = buffer;
+  src.connect(filter);
+  filter.connect(amp);
+  amp.connect(sfxGain);
+  src.start();
+  src.stop(ctx.currentTime + 0.01);
+  tone(440, ctx.currentTime, 0.01, "sine", 0.0001, sfxGain);
+}
+
+export function warmAudio() {
+  const run = () => {
+    context();
+    predecode();
+    warmGraph();
+  };
+  const idle = window.requestIdleCallback;
+  if (idle) idle(run, { timeout: 600 });
+  else window.setTimeout(run, 0);
+}
+
 function noise(start: number, dur: number, gain: number) {
   if (!ctx || !sfxGain) return;
   const buffer = noiseBuffer(dur);
@@ -123,7 +153,7 @@ function pump(now: number) {
 
 export function unlockAudio() {
   const audio = context();
-  predecode();
+  if (!noiseBuffers.size) predecode();
   if (audio.state === "suspended") audio.resume().catch(() => undefined);
   unlocked = true;
   if (!nextNote) nextNote = audio.currentTime + 0.05;

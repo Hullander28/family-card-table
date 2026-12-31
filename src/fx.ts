@@ -12,6 +12,7 @@ type Particle = {
 export type FxHandle = {
   burst: (x: number, y: number) => void;
   resize: (width: number, height: number) => void;
+  warm: () => void;
   stop: () => void;
 };
 
@@ -27,23 +28,53 @@ export function createFx(canvas: HTMLCanvasElement): FxHandle {
   const pool: Particle[] = Array.from({ length: 36 }, () => ({
     alive: false, x: 0, y: 0, vx: 0, vy: 0, life: 0, max: 1, size: 4,
   }));
-  let width = canvas.width;
-  let height = canvas.height;
+  let width = 0;
+  let height = 0;
   let raf = 0;
   let last = 0;
   let slow = 0;
   let quality = lowEnd() ? 0.55 : 1;
   let running = false;
+  let warmed = false;
 
   const resize = (nextW: number, nextH: number) => {
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const pixelW = Math.round(nextW * dpr);
+    const pixelH = Math.round(nextH * dpr);
+    if (width === nextW && height === nextH && canvas.width === pixelW && canvas.height === pixelH) return;
     width = nextW;
     height = nextH;
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
-    canvas.width = Math.round(nextW * dpr);
-    canvas.height = Math.round(nextH * dpr);
+    canvas.width = pixelW;
+    canvas.height = pixelH;
     canvas.style.width = `${nextW}px`;
     canvas.style.height = `${nextH}px`;
     ctx?.setTransform(dpr, 0, 0, dpr, 0, 0);
+    warmed = false;
+  };
+
+  const paint = (x: number, y: number, size: number, alpha: number) => {
+    if (!ctx) return;
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = "#fff4b0";
+    ctx.beginPath();
+    ctx.moveTo(x, y - size);
+    ctx.lineTo(x + size * 0.28, y - size * 0.28);
+    ctx.lineTo(x + size, y);
+    ctx.lineTo(x + size * 0.28, y + size * 0.28);
+    ctx.lineTo(x, y + size);
+    ctx.lineTo(x - size * 0.28, y + size * 0.28);
+    ctx.lineTo(x - size, y);
+    ctx.lineTo(x - size * 0.28, y - size * 0.28);
+    ctx.closePath();
+    ctx.fill();
+  };
+
+  const warm = () => {
+    if (!ctx || warmed || !width || !height) return;
+    paint(8, 8, 6, 0.01);
+    ctx.globalAlpha = 1;
+    ctx.clearRect(0, 0, width, height);
+    warmed = true;
   };
 
   const draw = (now: number) => {
@@ -67,22 +98,8 @@ export function createFx(canvas: HTMLCanvasElement): FxHandle {
       alive += 1;
       const t = bit.life / bit.max;
       const ease = 1 - (1 - t) * (1 - t);
-      const x = bit.x + bit.vx * ease;
-      const y = bit.y + bit.vy * ease;
       const fade = t < 0.55 ? 1 : 1 - (t - 0.55) / 0.45;
-      ctx.globalAlpha = Math.max(0, fade);
-      ctx.fillStyle = "#fff4b0";
-      ctx.beginPath();
-      ctx.moveTo(x, y - bit.size);
-      ctx.lineTo(x + bit.size * 0.28, y - bit.size * 0.28);
-      ctx.lineTo(x + bit.size, y);
-      ctx.lineTo(x + bit.size * 0.28, y + bit.size * 0.28);
-      ctx.lineTo(x, y + bit.size);
-      ctx.lineTo(x - bit.size * 0.28, y + bit.size * 0.28);
-      ctx.lineTo(x - bit.size, y);
-      ctx.lineTo(x - bit.size * 0.28, y - bit.size * 0.28);
-      ctx.closePath();
-      ctx.fill();
+      paint(bit.x + bit.vx * ease, bit.y + bit.vy * ease, bit.size, Math.max(0, fade));
     }
     ctx.globalAlpha = 1;
     if (alive) raf = requestAnimationFrame(draw);
@@ -93,7 +110,7 @@ export function createFx(canvas: HTMLCanvasElement): FxHandle {
   };
 
   const burst = (x: number, y: number) => {
-    if (!width || !height) resize(canvas.clientWidth || 844, canvas.clientHeight || 390);
+    warm();
     const count = Math.max(4, Math.round((lowEnd() ? 8 : 14) * quality));
     let spawned = 0;
     for (const bit of pool) {
@@ -126,5 +143,6 @@ export function createFx(canvas: HTMLCanvasElement): FxHandle {
   };
 
   resize(canvas.clientWidth || 844, canvas.clientHeight || 390);
-  return { burst, resize, stop };
+  warm();
+  return { burst, resize, warm, stop };
 }

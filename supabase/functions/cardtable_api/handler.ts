@@ -25,7 +25,13 @@ type Player = {
   display_name: string;
   is_owner: boolean;
   avatar_color: string;
+  avatar: string | null;
 };
+
+const AVATAR_IDS = new Set([
+  "steven", "britt", "hunter", "hoodie", "fox", "bulldog", "raccoon",
+  "owl", "deer", "bear", "gi-man", "sunhat", "lion", "tiger",
+]);
 
 type TableRow = {
   id: string;
@@ -183,7 +189,7 @@ async function currentPlayer(sql: Sql, request: Request): Promise<Player | null>
   const token = request.headers.get("x-cardtable-session") ?? "";
   if (!token) return null;
   const rows = await sql.query<Player>(
-    `select p.id, p.username, p.email, p.display_name, p.is_owner, p.avatar_color
+    `select p.id, p.username, p.email, p.display_name, p.is_owner, p.avatar_color, p.avatar
      from cardtable.sessions s
      join cardtable.players p on p.id = s.player_id
      where s.token_hash = $1 and s.expires_at > now()`,
@@ -244,8 +250,8 @@ async function loadTable(sql: Sql, code: string, lock = false) {
 }
 
 async function seatsFor(sql: Sql, tableId: string) {
-  return sql.query<{ player_id: string; seat: number; display_name: string; avatar_color: string; last_seen: string }>(
-    `select s.player_id, s.seat, p.display_name, p.avatar_color, s.last_seen
+  return sql.query<{ player_id: string; seat: number; display_name: string; avatar_color: string; avatar: string | null; last_seen: string }>(
+    `select s.player_id, s.seat, p.display_name, p.avatar_color, p.avatar, s.last_seen
      from cardtable.table_seats s
      join cardtable.players p on p.id = s.player_id
      where s.table_id = $1
@@ -356,6 +362,7 @@ async function tableView(sql: Sql, player: Player, code: string, after = 0) {
       id: seat.player_id,
       name: seat.display_name,
       color: seat.avatar_color,
+      avatar: seat.avatar,
       seat: Number(seat.seat),
       connected: now - new Date(seat.last_seen).getTime() < 8000,
     })),
@@ -408,8 +415,8 @@ async function lobbyFor(sql: Sql, player: Player) {
      order by m.finished_at desc limit 6`,
     [player.id],
   );
-  const opponents = await sql.query<{ id: string; display_name: string; avatar_color: string; wins: string; losses: string }>(
-    `select p.id, p.display_name, p.avatar_color,
+  const opponents = await sql.query<{ id: string; display_name: string; avatar_color: string; avatar: string | null; wins: string; losses: string }>(
+    `select p.id, p.display_name, p.avatar_color, p.avatar,
             count(*) filter (where mine.won and not theirs.won)::text as wins,
             count(*) filter (where theirs.won and not mine.won)::text as losses
      from cardtable.match_players mine
@@ -417,7 +424,7 @@ async function lobbyFor(sql: Sql, player: Player) {
      join cardtable.matches m on m.id = mine.match_id
      join cardtable.players p on p.id = theirs.player_id
      where mine.player_id = $1
-     group by p.id, p.display_name, p.avatar_color
+     group by p.id, p.display_name, p.avatar_color, p.avatar
      order by count(*) desc, max(m.finished_at) desc`,
     [player.id],
   );
@@ -437,6 +444,7 @@ async function lobbyFor(sql: Sql, player: Player) {
       id: row.id,
       name: row.display_name,
       color: row.avatar_color,
+      avatar: row.avatar,
       wins: Number(row.wins),
       losses: Number(row.losses),
     })),
@@ -571,6 +579,13 @@ export async function handle(request: Request, sql: Sql) {
 
     const player = await requirePlayer(sql, request);
     if (!player.email) throw new HttpError("Add your email to keep this account.", 403);
+
+    if (op === "auth.avatar") {
+      const avatar = String(body.avatar ?? "");
+      if (!AVATAR_IDS.has(avatar)) throw new HttpError("Pick one of the table icons.");
+      await sql.query("update cardtable.players set avatar = $2 where id = $1", [player.id, avatar]);
+      return json({ ok: true, avatar }, 200, origin);
+    }
 
     if (op === "lobby") return json(await lobbyFor(sql, player), 200, origin);
 

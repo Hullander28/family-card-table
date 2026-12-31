@@ -6,11 +6,11 @@ Backend stays in the existing Supabase project `iron-theater-1942`. Do not chang
 
 ## 1. Apply the new SQL migration
 
-Migrations `001` and `002` are already applied. Run only:
+Migrations `001`, `002`, and `003` are already applied. Run only:
 
-`supabase/migrations/003_cardtable_email.sql`
+`supabase/migrations/004_cardtable_avatar.sql`
 
-The file is safe to run again. It adds a nullable `email` column and a case-insensitive unique index. It does not delete existing players.
+The file is safe to run again. It adds a nullable `avatar` column on `cardtable.players` and sets the default icons for `owner-email-redacted` and `owner-email-redacted` when those rows still have no icon. It does not change any other schema.
 
 Older accounts, including an owner account created with the old setup code, keep their password and start with no email. That player signs in once with the old username and password, then the app asks for an email. After that, sign-in uses the email. If that older account is not needed, leave it and create a new email account instead.
 
@@ -23,7 +23,7 @@ Deploy `supabase/functions/cardtable_api` as the function name `cardtable_api`.
 - Supabase provides `SUPABASE_DB_URL` to the function.
 - Optional: set `CARDTABLE_CLIENT_KEY` only if the publishable key changes.
 
-Deploy the function after migration `003`, because sign-in now reads `cardtable.players.email`.
+Deploy the function after migration `004`, because the lobby and table now read `cardtable.players.avatar`.
 
 ## 3. Publish the static site
 

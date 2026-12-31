@@ -75,6 +75,13 @@ describe("cardtable api", () => {
     });
     assert.equal(duplicate.status, 409);
 
+    const badIcon = await call("auth.avatar", { avatar: "dragon" }, owner);
+    assert.equal(badIcon.status, 400);
+    const savedIcon = await call("auth.avatar", { avatar: "fox" }, owner);
+    assert.equal(savedIcon.status, 200, savedIcon.text);
+    const afterIcon = await call("auth.status", {}, owner);
+    assert.equal(afterIcon.data.player.avatar, "fox");
+
     const setup = await call("auth.setup", { email: "x@example.com", password: "table1", displayName: "X" });
     assert.equal(setup.status, 410);
     const invite = await call("invite.create", {}, owner);
