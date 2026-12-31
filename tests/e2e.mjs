@@ -90,6 +90,7 @@ async function act(page) {
   const hand = page.getByTestId("hand");
   if (!(await hand.count())) return "wait";
   if ((await hand.getAttribute("data-ready")) === "0") return "wait";
+  if ((await hand.getAttribute("data-busy")) === "1") return "wait";
   const turn = await hand.getAttribute("data-turn");
   const you = await hand.getAttribute("data-you");
   const phase = await hand.getAttribute("data-phase");

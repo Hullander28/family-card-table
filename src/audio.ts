@@ -16,6 +16,8 @@ let step = 0;
 let nextNote = 0;
 let timer = 0;
 let unlocked = false;
+let lastPump = 0;
+const noiseBuffers = new Map<number, AudioBuffer>();
 
 if (localStorage.getItem("card-table-muted") === "1" && localStorage.getItem(MUSIC_KEY) == null) musicOn = false;
 
@@ -52,11 +54,28 @@ function tone(freq: number, start: number, dur: number, type: OscillatorType, ga
   osc.stop(start + dur + 0.02);
 }
 
-function noise(start: number, dur: number, gain: number) {
-  if (!ctx || !sfxGain) return;
+function noiseBuffer(dur: number) {
+  if (!ctx) return null;
+  const key = Math.round(dur * 1000);
+  const cached = noiseBuffers.get(key);
+  if (cached) return cached;
   const buffer = ctx.createBuffer(1, Math.floor(ctx.sampleRate * dur), ctx.sampleRate);
   const data = buffer.getChannelData(0);
   for (let i = 0; i < data.length; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / data.length);
+  noiseBuffers.set(key, buffer);
+  return buffer;
+}
+
+function predecode() {
+  noiseBuffer(0.05);
+  noiseBuffer(0.06);
+  noiseBuffer(0.07);
+}
+
+function noise(start: number, dur: number, gain: number) {
+  if (!ctx || !sfxGain) return;
+  const buffer = noiseBuffer(dur);
+  if (!buffer) return;
   const src = ctx.createBufferSource();
   const amp = ctx.createGain();
   const filter = ctx.createBiquadFilter();
@@ -89,12 +108,26 @@ function schedule() {
   }
 }
 
+function pump(now: number) {
+  if (!unlocked || !musicOn || document.hidden) {
+    timer = 0;
+    lastPump = 0;
+    return;
+  }
+  if (!lastPump || now - lastPump >= 90) {
+    lastPump = now;
+    schedule();
+  }
+  timer = requestAnimationFrame(pump);
+}
+
 export function unlockAudio() {
   const audio = context();
+  predecode();
   if (audio.state === "suspended") audio.resume().catch(() => undefined);
   unlocked = true;
   if (!nextNote) nextNote = audio.currentTime + 0.05;
-  if (!timer) timer = window.setInterval(schedule, 120);
+  if (!timer) timer = requestAnimationFrame(pump);
   applyGains();
 }
 
@@ -129,6 +162,7 @@ export function setMusicOn(on: boolean) {
   musicOn = on;
   localStorage.setItem(MUSIC_KEY, on ? "1" : "0");
   applyGains();
+  if (on && unlocked && !timer) timer = requestAnimationFrame(pump);
 }
 
 export function setSfxOn(on: boolean) {
@@ -158,5 +192,6 @@ export function syncAudioVisibility() {
   } else if (unlocked) {
     ctx.resume().catch(() => undefined);
     applyGains();
+    if (!timer && musicOn) timer = requestAnimationFrame(pump);
   }
 }

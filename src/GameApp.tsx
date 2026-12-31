@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { api, writeSession } from "./api";
 import { backSvg, cardSvg } from "./cards";
 import { asset, pageUrl } from "./config";
 import { DEFAULT_RULES, TURN_CHOICES, cardPoints, sortHand, type Card, type Color, type PlayerView, type Rules } from "./engine";
 import { CallButtonArt, ChatIcon, DeckStack, DirectionArrows, GearIcon, MenuIcon, TimerIcon } from "./tableArt";
 import { audioSettings, loadAudio, playSfx, setMusicOn, setMusicVol, setSfxOn, setSfxVol, syncAudioVisibility, unlockAudio } from "./audioGate";
+import { createFx, type FxHandle } from "./fx";
 
 type Player = { id: string; username: string; email: string | null; display_name: string; is_owner: boolean; avatar_color: string };
 type Seat = { id: string; name: string; color: string; seat: number; connected: boolean };
@@ -73,34 +74,37 @@ function FlightCard({ flight }: { flight: Flight }) {
     node.style.willChange = "transform, opacity";
     const order = flight.order ?? 0;
     const flyAt = Math.min(0.58, 0.3 + order * 0.08);
+    const ox = flight.x;
+    const oy = flight.y;
+    const at = (dx: number, dy: number, rot: number, scale: number) => `translate(${ox + dx}px, ${oy + dy}px) rotate(${rot}deg) scale(${scale})`;
     const frames = flight.lift
       ? [
-          { transform: "translate(0px, 0px) rotate(0deg) scale(1)", opacity: 1, offset: 0 },
-          { transform: "translate(0px, -28px) rotate(0deg) scale(1.06)", opacity: 1, offset: 0.16 },
-          { transform: "translate(0px, -28px) rotate(0deg) scale(1.06)", opacity: 1, offset: flyAt },
-          { transform: `translate(${flight.dx * 0.5}px, ${flight.dy * 0.38 - 34}px) rotate(${flight.rot * 0.55}deg) scale(1.1)`, opacity: 1, offset: Math.min(0.84, flyAt + 0.32) },
-          { transform: `translate(${flight.dx}px, ${flight.dy}px) rotate(${flight.rot}deg) scale(0.92)`, opacity: 1, offset: 0.94 },
-          { transform: `translate(${flight.dx}px, ${flight.dy}px) rotate(${flight.rot}deg) scale(1)`, opacity: 1, offset: 1 },
+          { transform: at(0, 0, 0, 1), opacity: 1, offset: 0 },
+          { transform: at(0, -28, 0, 1.06), opacity: 1, offset: 0.16 },
+          { transform: at(0, -28, 0, 1.06), opacity: 1, offset: flyAt },
+          { transform: at(flight.dx * 0.5, flight.dy * 0.38 - 34, flight.rot * 0.55, 1.1), opacity: 1, offset: Math.min(0.84, flyAt + 0.32) },
+          { transform: at(flight.dx, flight.dy, flight.rot, 0.92), opacity: 1, offset: 0.94 },
+          { transform: at(flight.dx, flight.dy, flight.rot, 1), opacity: 1, offset: 1 },
         ]
       : flight.slam
         ? [
-            { transform: "translate(0px, 0px) rotate(0deg) scale(1.08)", opacity: 1 },
-            { transform: `translate(${flight.dx * 0.55}px, ${flight.dy * 0.42 - 28}px) rotate(${flight.rot * 0.7}deg) scale(1.12)`, opacity: 1, offset: 0.62 },
-            { transform: `translate(${flight.dx}px, ${flight.dy}px) rotate(${flight.rot}deg) scale(0.92)`, opacity: 1, offset: 0.86 },
-            { transform: `translate(${flight.dx}px, ${flight.dy}px) rotate(${flight.rot}deg) scale(1)`, opacity: 1 },
+            { transform: at(0, 0, 0, 1.08), opacity: 1 },
+            { transform: at(flight.dx * 0.55, flight.dy * 0.42 - 28, flight.rot * 0.7, 1.12), opacity: 1, offset: 0.62 },
+            { transform: at(flight.dx, flight.dy, flight.rot, 0.92), opacity: 1, offset: 0.86 },
+            { transform: at(flight.dx, flight.dy, flight.rot, 1), opacity: 1 },
           ]
         : [
-            { transform: "translate(0px, 0px) rotate(0deg) scale(0.84)", opacity: flight.faceAtEnd ? 0.2 : 0.15 },
-            { transform: `translate(${flight.dx * 0.42 + (flight.arcX ?? -36)}px, ${flight.dy * 0.38 + (flight.arcY ?? -48)}px) rotate(${flight.rot * 0.55}deg) scale(1.05)`, opacity: 1, offset: 0.52 },
-            { transform: `translate(${flight.dx}px, ${flight.dy}px) rotate(${flight.rot}deg) scale(1)`, opacity: 1 },
+            { transform: at(0, 0, 0, 0.84), opacity: flight.faceAtEnd ? 0.2 : 0.15 },
+            { transform: at(flight.dx * 0.42 + (flight.arcX ?? -36), flight.dy * 0.38 + (flight.arcY ?? -48), flight.rot * 0.55, 1.05), opacity: 1, offset: 0.52 },
+            { transform: at(flight.dx, flight.dy, flight.rot, 1), opacity: 1 },
           ];
-    const animation = node.animate(frames, { duration: flight.duration, delay: flight.delay, easing: flight.slam || flight.lift ? "cubic-bezier(.2,.7,.2,1)" : "cubic-bezier(.16,.84,.22,1)", fill: "forwards" });
+    const animation = node.animate(frames, { duration: flight.duration, delay: flight.delay, easing: "cubic-bezier(.22,.8,.24,1)", fill: "forwards" });
     return () => {
       animation.cancel();
       node.style.willChange = "auto";
     };
   }, [flight]);
-  return <div ref={ref} className="flight" style={{ left: flight.x, top: flight.y }} dangerouslySetInnerHTML={{ __html: flight.html }} />;
+  return <div ref={ref} className="flight" style={{ transform: `translate(${flight.x}px, ${flight.y}px)`, willChange: "transform, opacity" }} dangerouslySetInnerHTML={{ __html: flight.html }} />;
 }
 
 const THEMES = [
@@ -218,7 +222,6 @@ export function GameApp() {
   const [menu, setMenu] = useState(false);
   const [emotes, setEmotes] = useState(false);
   const [lift, setLift] = useState<string | null>(null);
-  const [now, setNow] = useState(Date.now());
   const [floats, setFloats] = useState<{ id: string; text: string; x: number; y: number }[]>([]);
   const [rival, setRival] = useState(0);
   const [chatText, setChatText] = useState("");
@@ -236,9 +239,8 @@ export function GameApp() {
   const [pileGlow, setPileGlow] = useState(false);
   const [pileFlash, setPileFlash] = useState(false);
   const [pileBump, setPileBump] = useState(false);
-  const [sparks, setSparks] = useState<{ id: number; x: number; y: number; dx: number; dy: number }[]>([]);
-  const [dragShift, setDragShift] = useState<{ id: string; dx: number; dy: number } | null>(null);
-  const [deckHint, setDeckHint] = useState(false);
+  const [hiddenIds, setHiddenIds] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
   const [matchAlert, setMatchAlert] = useState(false);
   const alertedMatch = useRef("");
   const tickedSecond = useRef(-1);
@@ -247,6 +249,7 @@ export function GameApp() {
   const seenEvents = useRef(0);
   const endedSfx = useRef("");
   const drag = useRef<{ id: string; x: number; y: number; moved: boolean } | null>(null);
+  const dragFrame = useRef(0);
   const prevGame = useRef<PlayerView | null>(null);
   const dealtKey = useRef("");
   const flightGen = useRef(0);
@@ -254,6 +257,14 @@ export function GameApp() {
   const lastTurn = useRef("");
   const tablePoll = useRef({ stop: false, inflight: Promise.resolve() });
   const shellRef = useRef<HTMLDivElement>(null);
+  const queuedTable = useRef<TableView | null>(null);
+  const busyRef = useRef(false);
+  const skipAnim = useRef(false);
+  const optimistic = useRef<{ kind: "play" | "draw"; ids: string[]; seq: number } | null>(null);
+  const fxRef = useRef<FxHandle | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const hiddenRef = useRef<string[]>([]);
+  const flyingRef = useRef(false);
 
   useEffect(() => {
     const fit = () => {
@@ -287,7 +298,6 @@ export function GameApp() {
     window.addEventListener("resize", scheduleFit);
     window.visualViewport?.addEventListener("resize", scheduleFit);
     window.visualViewport?.addEventListener("scroll", scheduleFit);
-    const clock = window.setInterval(() => setNow(Date.now()), 250);
     setAudio(audioSettings());
     const unlock = () => { void loadAudio().then(() => { unlockAudio(); setAudio(audioSettings()); }); };
     window.addEventListener("pointerdown", unlock, { once: true });
@@ -316,7 +326,6 @@ export function GameApp() {
       window.visualViewport?.removeEventListener("resize", scheduleFit);
       window.visualViewport?.removeEventListener("scroll", scheduleFit);
       if (frame) window.cancelAnimationFrame(frame);
-      window.clearInterval(clock);
     };
   }, []);
 
@@ -341,7 +350,10 @@ export function GameApp() {
           const data: TableView = await api("table.get", { code });
           if (gate.stop) return;
           setTable((cur) => {
-            if (cur && cur.code === data.code && cur.version === data.version && cur.events.at(-1)?.id === data.events.at(-1)?.id && cur.status === data.status && cur.seats.map((seat) => `${seat.id}:${seat.connected}`).join() === data.seats.map((seat) => `${seat.id}:${seat.connected}`).join() && cur.rematchVotes.join() === data.rematchVotes.join()) {
+            if (cur && sameTable(cur, data)) return cur;
+            if (busyRef.current) {
+              queuedTable.current = data;
+              queueMicrotask(() => flushQueued());
               return cur;
             }
             return data;
@@ -385,21 +397,6 @@ export function GameApp() {
 
   const game = table?.game ?? null;
   const myTurn = !!game && game.turnPlayerId === player?.id;
-  useEffect(() => {
-    setDeckHint(false);
-    idleAt.current = Date.now();
-    if (!game || !player || game.turnPlayerId !== player.id || game.phase === "ended") return;
-    if (game.readyAt && game.readyAt > Date.now()) return;
-    const mustDraw = game.phase === "play" && game.playableIds.length === 0;
-    if (mustDraw) {
-      setDeckHint(true);
-      return;
-    }
-    const id = window.setInterval(() => {
-      setDeckHint(Date.now() - idleAt.current >= 2500);
-    }, 200);
-    return () => window.clearInterval(id);
-  }, [game?.seq, game?.turnPlayerId, game?.phase, game?.playableIds.length, game?.readyAt, player?.id]);
   const shownTheme = screen === "table" ? theme : "classic";
   const wide = view.width >= 700;
   const background = shownTheme === "midnight"
@@ -438,6 +435,10 @@ export function GameApp() {
     if (table.status !== "playing") dealtKey.current = "";
     const before = prevGame.current;
     prevGame.current = game;
+    if (skipAnim.current) {
+      skipAnim.current = false;
+      return;
+    }
     const duration = motionMs(380);
     const intro = Boolean(game.readyAt && game.readyAt > Date.now());
     const sorted = sortHand(game.hand);
@@ -653,22 +654,12 @@ export function GameApp() {
         }
       }
     }
+    if (skipAnim.current) {
+      skipAnim.current = false;
+      return;
+    }
     if (!next.length) return;
-    setDealing(deal);
-    setIncoming(drawnIds);
-    setHideDiscard(hideTop);
-    setFlights(next);
-    const gen = flightGen.current + 1;
-    flightGen.current = gen;
-    const dumpTail = next.some((flight) => flight.key.startsWith("dump-")) ? motionMs(500) + motionMs(980) : 0;
-    const settle = Math.max(duration, dumpTail) + motionMs(16) * Math.max(0, (deal ? sorted.length : 1) - 1) + 40;
-    window.setTimeout(() => {
-      if (flightGen.current !== gen) return;
-      setFlights([]);
-      setDealing(false);
-      setIncoming([]);
-      setHideDiscard(false);
-    }, settle);
+    beginFlights(next, deal, drawnIds, hideTop, duration, deal ? sorted.length : 1);
     if (deal) playSfx("deal");
   }, [game?.seq, game?.readyAt, introTick, table?.code, table?.status, player, opponents]);
 
@@ -801,14 +792,71 @@ export function GameApp() {
     }
   }
 
+  function sameTable(cur: TableView, data: TableView) {
+    return cur.code === data.code && cur.version === data.version && cur.events.at(-1)?.id === data.events.at(-1)?.id && cur.status === data.status && cur.seats.map((seat) => `${seat.id}:${seat.connected}`).join() === data.seats.map((seat) => `${seat.id}:${seat.connected}`).join() && cur.rematchVotes.join() === data.rematchVotes.join();
+  }
+
+  function markBusy(on: boolean) {
+    busyRef.current = on;
+    setBusy(on);
+  }
+
+  function flushQueued() {
+    if (flyingRef.current) return;
+    if (optimistic.current && !queuedTable.current) return;
+    const next = queuedTable.current;
+    queuedTable.current = null;
+    skipAnim.current = Boolean(optimistic.current);
+    optimistic.current = null;
+    hiddenRef.current = [];
+    setHiddenIds([]);
+    markBusy(false);
+    if (next) setTable((cur) => (cur && sameTable(cur, next) ? cur : next));
+  }
+
+  function beginFlights(next: Flight[], deal: boolean, drawnIds: string[], hideTop: boolean, duration: number, count: number) {
+    setDealing(deal);
+    setIncoming(drawnIds);
+    setHideDiscard(hideTop);
+    setFlights(next);
+    markBusy(true);
+    flyingRef.current = true;
+    const gen = flightGen.current + 1;
+    flightGen.current = gen;
+    const dumpTail = next.some((flight) => flight.key.startsWith("dump-")) ? motionMs(500) + motionMs(980) : 0;
+    const settle = Math.max(duration, dumpTail) + motionMs(16) * Math.max(0, count - 1) + 40;
+    const started = performance.now();
+    const wait = (now: number) => {
+      if (flightGen.current !== gen) return;
+      if (now - started < settle) {
+        requestAnimationFrame(wait);
+        return;
+      }
+      setFlights([]);
+      setDealing(false);
+      setIncoming([]);
+      setHideDiscard(false);
+      flyingRef.current = false;
+      flushQueued();
+    };
+    requestAnimationFrame(wait);
+  }
+
   async function tableAction(body: Record<string, unknown>) {
-    if (!table) return;
+    if (!table) return false;
     try {
       const data = await api("table.action", { code: table.code, ...body });
-      if (data.code) setTable(data);
+      if (data.code) {
+        if (busyRef.current || optimistic.current) {
+          queuedTable.current = data;
+          flushQueued();
+        } else setTable(data);
+      }
       setError("");
+      return true;
     } catch (err) {
       setError(err instanceof Error ? err.message : "Move failed");
+      return false;
     }
   }
 
@@ -831,29 +879,13 @@ export function GameApp() {
   }
 
   function burstAt(x: number, y: number) {
-    const bits = Array.from({ length: 10 }, (_, index) => {
-      const angle = (Math.PI * 2 * index) / 10;
-      return { id: Date.now() + index, x, y, dx: Math.cos(angle) * (42 + (index % 3) * 10), dy: Math.sin(angle) * (34 + (index % 4) * 8) };
-    });
-    setSparks(bits);
+    fxRef.current?.burst(x, y);
     setPileBump(true);
-    window.setTimeout(() => setSparks([]), motionMs(560));
     window.setTimeout(() => setPileBump(false), motionMs(280));
   }
 
-  function playCard(card: Card) {
-    if (!game) return;
-    const jumping = game.rules.jumpIn && game.turnPlayerId !== player?.id && game.playableIds.includes(card.id);
-    if (jumping) {
-      playSfx("play");
-      tableAction({ action: "play", move: { type: "jumpIn", cardId: card.id } });
-      return;
-    }
-    if (!game.playableIds.includes(card.id)) {
-      setLift(card.id);
-      window.setTimeout(() => setLift((cur) => (cur === card.id ? null : cur)), 280);
-      return;
-    }
+  function playGroup(card: Card) {
+    if (!game) return [card.id];
     const group = game.phase === "drawn"
       ? [card.id]
       : game.rules.identical
@@ -861,9 +893,139 @@ export function GameApp() {
         : game.rules.sameNumber && card.color !== "wild"
           ? game.hand.filter((item) => item.rank === card.rank && item.color !== "wild").map((item) => item.id)
           : [card.id];
-    const cardIds = group.includes(card.id) ? [card.id, ...group.filter((id) => id !== card.id)] : [card.id];
+    return group.includes(card.id) ? [card.id, ...group.filter((id) => id !== card.id)] : [card.id];
+  }
+
+  function launchLocalPlay(card: Card, cardIds: string[]) {
+    if (!game || !player) return;
+    const portraitNow = window.innerHeight > window.innerWidth;
+    const boardNow = boardMetrics(portraitNow);
+    const shown = sortHand(game.hand.filter((item) => !hiddenRef.current.includes(item.id)));
+    const oldLayout = handLayout(shown.length, portraitNow);
+    const lead = game.hand.find((item) => item.id === card.id) ?? card;
+    const dump = lead.rank === "discardAll" && lead.color !== "wild" && game.rules.discardAll !== false;
+    const dumped = dump ? shown.filter((item) => item.color === lead.color && item.id !== lead.id) : [];
+    const hide = dump ? [lead.id, ...dumped.map((item) => item.id)] : cardIds;
+    hiddenRef.current = hide;
+    setHiddenIds(hide);
+    const next: Flight[] = [];
+    const index = Math.max(0, shown.findIndex((item) => item.id === lead.id));
+    const from = handSpot(oldLayout, index, shown.length);
+    if (dump) {
+      next.push({
+        key: `opt-dump-lead-${lead.id}`,
+        html: cardSvg(lead),
+        x: from.x,
+        y: from.y,
+        dx: boardNow.discardX - from.x,
+        dy: boardNow.discardY - from.y,
+        rot: 14,
+        delay: 0,
+        duration: motionMs(420),
+        slam: true,
+      });
+      dumped.forEach((item, order) => {
+        const spot = handSpot(oldLayout, Math.max(0, shown.findIndex((cardItem) => cardItem.id === item.id)), shown.length);
+        next.push({
+          key: `opt-dump-${item.id}`,
+          html: cardSvg(item),
+          x: spot.x,
+          y: spot.y,
+          dx: boardNow.discardX - spot.x + (order - (dumped.length - 1) / 2) * 10,
+          dy: boardNow.discardY - spot.y,
+          rot: (order - (dumped.length - 1) / 2) * 12,
+          delay: motionMs(500),
+          duration: motionMs(980),
+          slam: true,
+          lift: true,
+          order,
+          faceAtEnd: true,
+        });
+      });
+      window.setTimeout(() => {
+        setPileFlash(true);
+        setPileBump(true);
+        window.setTimeout(() => setPileFlash(false), motionMs(260));
+        window.setTimeout(() => setPileBump(false), motionMs(280));
+      }, motionMs(400));
+      window.setTimeout(() => setPileGlow(true), motionMs(420));
+      window.setTimeout(() => setPileGlow(false), motionMs(2100));
+      playSfx("dump");
+    } else {
+      next.push({
+        key: `opt-play-${lead.id}`,
+        html: cardSvg(lead),
+        x: from.x,
+        y: from.y,
+        dx: boardNow.discardX - from.x,
+        dy: boardNow.discardY - from.y,
+        rot: 18,
+        delay: 0,
+        duration: motionMs(380),
+        slam: true,
+      });
+      window.setTimeout(() => burstAt(boardNow.pileCX, boardNow.pileCY), motionMs(380));
+      playSfx("slam");
+    }
+    optimistic.current = { kind: "play", ids: hide, seq: game.seq };
+    beginFlights(next, false, [], true, dump ? motionMs(980) : motionMs(380), dump ? dumped.length : 1);
+  }
+
+  function playCard(card: Card) {
+    if (!game || busyRef.current) return;
+    const jumping = game.rules.jumpIn && game.turnPlayerId !== player?.id && game.playableIds.includes(card.id);
+    if (jumping) {
+      playSfx("play");
+      launchLocalPlay(card, [card.id]);
+      void tableAction({ action: "play", move: { type: "jumpIn", cardId: card.id } }).then((ok) => {
+        if (!ok) rollbackOptimistic();
+      });
+      return;
+    }
+    if (!game.playableIds.includes(card.id)) {
+      setLift(card.id);
+      window.setTimeout(() => setLift((cur) => (cur === card.id ? null : cur)), 280);
+      return;
+    }
+    const cardIds = playGroup(card);
     playSfx("play");
-    tableAction({ action: "play", move: { type: "play", cardIds } });
+    launchLocalPlay(card, cardIds);
+    void tableAction({ action: "play", move: { type: "play", cardIds } }).then((ok) => {
+      if (!ok) rollbackOptimistic();
+    });
+  }
+
+  function rollbackOptimistic() {
+    optimistic.current = null;
+    hiddenRef.current = [];
+    setHiddenIds([]);
+    setFlights([]);
+    setHideDiscard(false);
+    setIncoming([]);
+    flyingRef.current = false;
+    markBusy(false);
+    flushQueued();
+  }
+
+  function launchLocalDraw() {
+    if (!game) return;
+    const portraitNow = window.innerHeight > window.innerWidth;
+    const boardNow = boardMetrics(portraitNow);
+    const shown = sortHand(game.hand.filter((item) => !hiddenRef.current.includes(item.id)));
+    const layoutNow = handLayout(shown.length + 1, portraitNow);
+    const spot = handSpot(layoutNow, shown.length, shown.length + 1);
+    optimistic.current = { kind: "draw", ids: [], seq: game.seq };
+    beginFlights([{
+      key: `opt-draw-${game.seq}`,
+      html: backSvg(),
+      x: boardNow.deckX,
+      y: boardNow.deckY,
+      dx: spot.x - boardNow.deckX,
+      dy: spot.y - boardNow.deckY,
+      rot: spot.rot,
+      delay: 0,
+      duration: motionMs(380),
+    }], false, [], false, motionMs(380), 1);
   }
 
   function overPile(clientX: number, clientY: number) {
@@ -877,7 +1039,12 @@ export function GameApp() {
     const start = drag.current;
     drag.current = null;
     setLift(null);
-    setDragShift(null);
+    const node = document.querySelector(`[data-card-id="${card.id}"]`);
+    if (node instanceof HTMLElement) {
+      node.classList.remove("dragging");
+      node.style.willChange = "auto";
+      node.style.transition = "";
+    }
     if (!start || start.id !== card.id) return;
     const travel = Math.hypot(clientX - start.x, clientY - start.y);
     if (travel <= 14 || overPile(clientX, clientY)) playCard(card);
@@ -888,7 +1055,6 @@ export function GameApp() {
     try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* Safari can reject capture */ }
     drag.current = { id: card.id, x: event.clientX, y: event.clientY, moved: false };
     idleAt.current = Date.now();
-    setDeckHint(false);
     setLift(card.id);
   }
 
@@ -898,44 +1064,28 @@ export function GameApp() {
     const dx = event.clientX - start.x;
     const dy = event.clientY - start.y;
     if (Math.hypot(dx, dy) > 8) start.moved = true;
-    if (start.moved) {
-      const stage = document.querySelector(".stage");
-      const box = stage?.getBoundingClientRect();
-      const scale = stage && box && stage instanceof HTMLElement && stage.offsetWidth ? box.width / stage.offsetWidth : 1;
-      setDragShift({ id: card.id, dx: dx / scale, dy: dy / scale });
-    }
+    if (!start.moved) return;
+    const stage = document.querySelector(".stage");
+    const box = stage?.getBoundingClientRect();
+    const scaleNow = stage && box && stage instanceof HTMLElement && stage.offsetWidth ? box.width / stage.offsetWidth : 1;
+    const node = event.currentTarget;
+    node.classList.add("dragging");
+    node.style.willChange = "transform";
+    node.style.transition = "none";
+    const x = Number(node.dataset.x || 0) + dx / scaleNow;
+    const y = Number(node.dataset.y || 0) + dy / scaleNow;
+    if (dragFrame.current) cancelAnimationFrame(dragFrame.current);
+    dragFrame.current = requestAnimationFrame(() => {
+      dragFrame.current = 0;
+      node.style.transform = `translate(${x}px, ${y}px) rotate(0deg) scale(1.08)`;
+    });
   }
 
   function onCardPointerUp(card: Card, event: ReactPointerEvent<HTMLDivElement>) {
     finishCardGesture(card, event.clientX, event.clientY);
   }
 
-  const matchLeft = game?.matchDeadline ? Math.max(0, game.matchDeadline - now) : null;
-  const turnLeft = game?.turnDeadline ? Math.max(0, game.turnDeadline - now) : null;
-  const clock = matchLeft ?? turnLeft;
-  const clockText = clock == null ? "" : `${String(Math.floor(clock / 60000)).padStart(2, "0")}:${String(Math.floor((clock % 60000) / 1000)).padStart(2, "0")}`;
-  const turnLeftSeconds = turnLeft == null ? null : Math.ceil(turnLeft / 1000);
   const turnLimit = game ? (game.rules.turnSeconds || (game.rules.fastTimer ? 5 : 0)) * 1000 : 0;
-  const turnProgress = turnLimit && turnLeft != null ? Math.max(0, Math.min(1, turnLeft / turnLimit)) : 0;
-
-  const matchUrgent = matchLeft != null && matchLeft <= 30000 && matchLeft > 0;
-  useEffect(() => {
-    if (!table || !matchUrgent) return;
-    if (alertedMatch.current === table.code) return;
-    alertedMatch.current = table.code;
-    setMatchAlert(true);
-    playSfx("alert");
-    navigator.vibrate?.([90, 40, 90]);
-    const id = window.setTimeout(() => setMatchAlert(false), 3200);
-    return () => window.clearTimeout(id);
-  }, [matchUrgent, table?.code]);
-
-  useEffect(() => {
-    if (!myTurn || turnLeftSeconds == null || turnLeftSeconds > 5 || turnLeftSeconds < 1) return;
-    if (tickedSecond.current === turnLeftSeconds) return;
-    tickedSecond.current = turnLeftSeconds;
-    playSfx("tick");
-  }, [myTurn, turnLeftSeconds]);
 
   useEffect(() => {
     if (!game?.readyAt) return;
@@ -947,10 +1097,9 @@ export function GameApp() {
     }, wait + 30);
     return () => window.clearTimeout(id);
   }, [game?.readyAt]);
-  const counting = Boolean(game?.readyAt && game.readyAt > now);
-  const countLabel = !game?.readyAt || game.readyAt <= now ? "" : game.readyAt - now > 1860 ? "3" : game.readyAt - now > 930 ? "2" : "1";
+  const counting = Boolean(game?.readyAt && game.readyAt > Date.now());
   const openingDeal = Boolean(game && table?.status === "playing" && (counting || dealtKey.current !== table.code));
-  const hand = sortHand(game?.hand ?? []);
+  const hand = sortHand((game?.hand ?? []).filter((card) => !hiddenIds.includes(card.id)));
   const portrait = view.height > view.width && screen === "table" && Boolean(game);
   const board = boardMetrics(portrait);
   const scale = Math.min(Math.max(0, view.width - view.padX) / board.w, Math.max(0, view.height - view.padY) / board.h);
@@ -965,6 +1114,18 @@ export function GameApp() {
   })();
   const rivalRow = lobby?.opponents[Math.min(rival, Math.max(0, (lobby?.opponents.length ?? 1) - 1))];
 
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || screen !== "table" || !game) return;
+    const fx = createFx(canvas);
+    fx.resize(board.w, board.h);
+    fxRef.current = fx;
+    return () => {
+      fx.stop();
+      fxRef.current = null;
+    };
+  }, [screen, board.w, board.h, Boolean(game)]);
+
   function refreshAudio() {
     setAudio(audioSettings());
   }
@@ -973,7 +1134,7 @@ export function GameApp() {
     <>
       <div className="shell" ref={shellRef}>
         <div className="stage-slot" style={{ width: board.w * scale, height: board.h * scale }}>
-        <div className={`stage theme-${shownTheme}${portrait ? " portrait" : ""}`} style={{ transform: `scale(${scale})`, width: board.w, height: board.h }} data-screen={screen} onPointerDown={() => { idleAt.current = Date.now(); if (!(game?.phase === "play" && game.playableIds.length === 0 && myTurn)) setDeckHint(false); }}>
+        <div className={`stage theme-${shownTheme}${portrait ? " portrait" : ""}`} style={{ transform: `scale(${scale})`, width: board.w, height: board.h }} data-screen={screen} onPointerDown={() => { idleAt.current = Date.now(); }}>
           <picture>
             {shownTheme === "midnight" || shownTheme === "sunset" ? <source type="image/avif" srcSet={asset(`themes/${shownTheme === "midnight" ? "midnight-casino" : "sunset-beach"}-${wide ? 844 : 430}.avif`)} /> : null}
             <img className="bg" src={background} alt="" width={board.w} height={board.h} />
@@ -1161,7 +1322,7 @@ export function GameApp() {
 
           {screen === "table" && table && player && game && (
             <>
-              <div className={`timer ${matchLeft != null && matchLeft <= 30000 ? "urgent" : ""}`}><TimerIcon /><span data-testid="clock">{clockText || "—"}</span>{turnLeftSeconds != null && matchLeft != null && <em className={myTurn && turnLeftSeconds <= 5 ? "urgent" : ""}>{turnLeftSeconds}s</em>}</div>
+              <TableClock matchDeadline={game.matchDeadline} turnDeadline={game.turnDeadline} myTurn={myTurn} tableCode={table.code} alertedMatch={alertedMatch} tickedSecond={tickedSecond} onAlert={() => { setMatchAlert(true); window.setTimeout(() => setMatchAlert(false), 3200); }} />
               {matchAlert && <div className="matchalert" data-testid="match-alert">30 seconds left!</div>}
               <button className="settings" onClick={() => setMenu((v) => !v)} aria-label="Settings"><GearIcon /></button>
               {opponents.map((seat, index) => {
@@ -1178,11 +1339,11 @@ export function GameApp() {
                       ))}
                     </div>
                     <div className="player" style={{ left: spot.left, top: spot.top }}>
-                      <div className={`avwrap ${active ? "active" : ""}`} style={{ ["--s" as string]: "62px", ["--p" as string]: String(turnProgress) }}>
-                        {active && turnLimit > 0 && !counting && <div className="turnring" />}
+                      <div className={`avwrap ${active ? "active" : ""}`} style={{ ["--s" as string]: "62px" }}>
+                        {active && turnLimit > 0 && !counting && <TurnRing deadline={game.turnDeadline} limit={turnLimit} />}
                         <div className="avatar" style={{ width: 62, height: 62, background: `radial-gradient(circle at 40% 25%, #ffffff55, ${seat.color})`, fontSize: 32 }}>{seat.name.slice(0, 1)}</div>
                         <div className="badge">{cards}</div>
-                        {active && turnLeftSeconds != null && !counting && <div className="turnpip">{turnLeftSeconds}</div>}
+                        {active && game.turnDeadline && !counting && <TurnPip deadline={game.turnDeadline} />}
                         {unoBubble === seat.id && <div className="unobubble">UNO!</div>}
                       </div>
                       <div className="nametag"><span>{seat.name}{seat.connected ? "" : " · away"}</span></div>
@@ -1191,25 +1352,20 @@ export function GameApp() {
                 );
               })}
               <div className="player self" style={{ left: portrait ? 14 : 108, top: portrait ? 772 : 304 }}>
-                <div className={`avwrap ${myTurn ? "active" : ""}`} style={{ ["--s" as string]: "58px", ["--p" as string]: String(turnProgress) }}>
-                  {myTurn && turnLimit > 0 && !counting && <div className="turnring" />}
+                <div className={`avwrap ${myTurn ? "active" : ""}`} style={{ ["--s" as string]: "58px" }}>
+                  {myTurn && turnLimit > 0 && !counting && <TurnRing deadline={game.turnDeadline} limit={turnLimit} />}
                   <div className="avatar" style={{ width: 58, height: 58, background: `radial-gradient(circle at 40% 25%, #ffffff55, ${player.avatar_color})`, fontSize: 28 }}>{player.display_name.slice(0, 1)}</div>
-                  {myTurn && turnLeftSeconds != null && !counting && <div className="turnpip">{turnLeftSeconds}</div>}
+                  {myTurn && game.turnDeadline && !counting && <TurnPip deadline={game.turnDeadline} />}
                   {unoBubble === player.id && <div className="unobubble">UNO!</div>}
                 </div>
                 <div className="nametag"><span>{player.display_name}</span></div>
               </div>
-              <button className="deckbtn" style={{ left: portrait ? 18 : 216, top: portrait ? 248 : 65 }} data-testid="deck" onClick={() => { if (game.readyAt > Date.now()) return; if (game.phase === "drawn" && game.rules.mustPlayDrawn !== false) return; playSfx("draw"); tableAction({ action: "play", move: { type: game.phase === "drawn" ? "pass" : "draw" } }); }} aria-label="Draw deck">
+              <button className="deckbtn" style={{ left: portrait ? 18 : 216, top: portrait ? 248 : 65 }} data-testid="deck" onClick={() => { if (game.readyAt > Date.now() || busyRef.current) return; if (game.phase === "drawn" && game.rules.mustPlayDrawn !== false) return; playSfx("draw"); if (game.phase !== "drawn") launchLocalDraw(); void tableAction({ action: "play", move: { type: game.phase === "drawn" ? "pass" : "draw" } }).then((ok) => { if (!ok) rollbackOptimistic(); }); }} aria-label="Draw deck">
                 <DeckStack />
               </button>
               <div className={`arrows ${arrowSpin ? "swoosh" : ""}`}><DirectionArrows direction={game.direction} aim={aim} width={board.w} height={board.h} cx={board.pileCX} cy={board.pileCY} /></div>
               <div className="colorglo" style={{ left: board.pileCX - (portrait ? 110 : 92), top: board.pileCY - (portrait ? 110 : 92), width: portrait ? 220 : 184, height: portrait ? 220 : 184, background: `radial-gradient(circle, ${COLOR_HEX[game.currentColor] ?? "#f5c400"}aa 0%, transparent 70%)` }} />
-              {deckHint && myTurn && !counting && (
-                <svg className="deckarrow" data-testid="deck-arrow" style={{ left: portrait ? 24 : 226, top: portrait ? 188 : 12 }} viewBox="0 0 64 48" aria-hidden>
-                  <path d="M10 12 L32 34 L54 12" fill="none" stroke="#8a5200" strokeWidth="12" strokeLinecap="round" strokeLinejoin="round" />
-                  <path d="M10 6 L32 28 L54 6" fill="none" stroke="#ffe14a" strokeWidth="12" strokeLinecap="round" strokeLinejoin="round" />
-                </svg>
-              )}
+              <DeckHint active={Boolean(myTurn && game.phase !== "ended" && !counting)} mustDraw={game.phase === "play" && game.playableIds.length === 0} seq={game.seq} portrait={portrait} />
               <div className={`discard ${flipStarter ? "flipin" : ""} ${counting ? "waiting" : ""} ${pileGlow ? "dumpglow" : ""} ${pileFlash ? "flash" : ""} ${pileBump ? "bump" : ""}`} style={{ left: board.pileLeft, top: board.pileTop, width: portrait ? 136 : 112, height: portrait ? 136 : 112 }}>
                 {Array.from({ length: Math.min(Math.max(game.discardCount - 1, 0), 4) }, (_, index) => {
                   const spin = hashSpin(game.discardTop.id, index + 3);
@@ -1220,7 +1376,7 @@ export function GameApp() {
                 })}
                 <CardFace card={game.discardTop} className="disc" style={{ width: portrait ? 80 : 64, height: portrait ? 116 : 93, left: portrait ? 30 : 26, top: 6, transform: `rotate(${(hashSpin(game.discardTop.id, 9) % 22) - 11}deg)`, opacity: hideDiscard || counting ? 0 : 1, zIndex: 6 }} />
               </div>
-              {counting && <div className="countdown" data-testid="countdown">{countLabel}</div>}
+              {counting && <Countdown readyAt={game.readyAt} />}
               {popup && game.phase !== "chooseColor" && game.phase !== "challenge" && <div className="pilepop">{popup}</div>}
               {game.lastEvent && !counting && !popup && !pileGlow && !hideDiscard && game.phase !== "chooseColor" && game.phase !== "challenge" && game.phase !== "ended" && <div className="toast">{game.lastEvent}</div>}
               <button className="chat" onClick={() => setEmotes((v) => !v)}><ChatIcon />Chat</button>
@@ -1231,36 +1387,29 @@ export function GameApp() {
                 <button className="btn yellow catch" data-testid="catch-uno" onClick={() => tableAction({ action: "play", move: { type: "catchUno", targetId: game.unoVulnerableId } })}>Catch</button>
               )}
               <button className="menubtn" onClick={() => setMenu((v) => !v)} aria-label="Table menu"><MenuIcon /></button>
-              <div className={`hand ${dealing || openingDeal ? "dealing" : ""}`} data-testid="hand" data-phase={game.phase} data-turn={game.turnPlayerId} data-you={player.id} data-drawn={game.drawnCardId ?? ""} data-ready={counting ? "0" : "1"}>
-                {hand.map((card, index) => {
-                  const spot = handSpot(layout, index, hand.length);
-                  const playable = game.playableIds.includes(card.id);
-                  const drawn = game.drawnCardId === card.id;
-                  const raised = myTurn && (playable || drawn);
-                  const dim = myTurn && !playable && !drawn;
-                  const dragging = dragShift?.id === card.id;
-                  const top = spot.y - (raised ? 12 : 0) + (dim ? 8 : 0) - (lift === card.id ? 6 : 0);
-                  const shiftX = dragging ? dragShift.dx : 0;
-                  const shiftY = dragging ? dragShift.dy : 0;
-                  return (
-                    <div
-                      key={card.id}
-                      data-card-id={card.id}
-                      data-playable={playable ? "1" : "0"}
-                      data-drawn={drawn ? "1" : "0"}
-                      className={`card ${playable ? "playable" : ""} ${drawn ? "drawn" : ""} ${dim ? "dimmed" : ""} ${lift === card.id ? "lift" : ""} ${dragging ? "dragging" : ""}`}
-                      style={{ width: cardW, height: cardH, left: 0, top: 0, zIndex: dragging ? 80 : raised ? 40 + index : index + 1, opacity: dealing || openingDeal || incoming.includes(card.id) ? 0 : dim ? 0.42 : 1, transform: `translate(${spot.x + shiftX}px, ${top + shiftY}px) rotate(${dragging ? 0 : spot.rot}deg) scale(${dragging ? 1.08 : 1})` }}
-                      onPointerDown={(event) => onCardPointerDown(card, event)}
-                      onPointerMove={(event) => onCardPointerMove(card, event)}
-                      onPointerUp={(event) => onCardPointerUp(card, event)}
-                      onPointerCancel={(event) => finishCardGesture(card, event.clientX, event.clientY)}
-                      dangerouslySetInnerHTML={{ __html: cardSvg(card) }}
-                    />
-                  );
-                })}
-              </div>
+              <HandFan
+                cards={hand}
+                layout={layout}
+                cardW={cardW}
+                cardH={cardH}
+                playableIds={game.playableIds}
+                drawnCardId={game.drawnCardId}
+                myTurn={myTurn && !busy}
+                dealing={dealing || openingDeal}
+                incoming={incoming}
+                lift={lift}
+                phase={game.phase}
+                turn={game.turnPlayerId}
+                you={player.id}
+                ready={counting ? "0" : "1"}
+                busy={busy}
+                onDown={onCardPointerDown}
+                onMove={onCardPointerMove}
+                onUp={onCardPointerUp}
+                onCancel={finishCardGesture}
+              />
               {flights.map((flight) => <FlightCard key={flight.key} flight={flight} />)}
-              {sparks.map((spark) => <span key={spark.id} className="spark" style={{ left: spark.x, top: spark.y, ["--dx" as string]: `${spark.dx}px`, ["--dy" as string]: `${spark.dy}px` }} />)}
+              <canvas ref={canvasRef} className="fx" width={board.w} height={board.h} />
               {game.phase === "drawn" && myTurn && <div className="drawnhint">Play the highlighted card</div>}
               {floats.map((item) => <div className="float" key={item.id} style={{ left: item.x, top: item.y }}>{item.text}</div>)}
               {error && <div className="toast errtoast">{error}</div>}
@@ -1366,6 +1515,211 @@ export function GameApp() {
         </div>
       </div>
     </>
+  );
+}
+
+const HandFan = memo(function HandFan({
+  cards, layout, cardW, cardH, playableIds, drawnCardId, myTurn, dealing, incoming, lift, phase, turn, you, ready, busy, onDown, onMove, onUp, onCancel,
+}: {
+  cards: Card[];
+  layout: ReturnType<typeof handLayout>;
+  cardW: number;
+  cardH: number;
+  playableIds: string[];
+  drawnCardId: string | null;
+  myTurn: boolean;
+  dealing: boolean;
+  incoming: string[];
+  lift: string | null;
+  phase: string;
+  turn: string;
+  you: string;
+  ready: string;
+  busy: boolean;
+  onDown: (card: Card, event: ReactPointerEvent<HTMLDivElement>) => void;
+  onMove: (card: Card, event: ReactPointerEvent<HTMLDivElement>) => void;
+  onUp: (card: Card, event: ReactPointerEvent<HTMLDivElement>) => void;
+  onCancel: (card: Card, clientX: number, clientY: number) => void;
+}) {
+  const dragId = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const id = dragId.current;
+    if (!id) return;
+    const node = document.querySelector(`[data-card-id="${id}"]`);
+    if (node instanceof HTMLElement && node.classList.contains("dragging")) {
+      node.style.transition = "none";
+    }
+  });
+  return (
+    <div className={`hand ${dealing ? "dealing" : ""}`} data-testid="hand" data-phase={phase} data-turn={turn} data-you={you} data-drawn={drawnCardId ?? ""} data-ready={ready} data-busy={busy ? "1" : "0"}>
+      {cards.map((card, index) => {
+        const spot = handSpot(layout, index, cards.length);
+        const playable = playableIds.includes(card.id);
+        const drawn = drawnCardId === card.id;
+        const raised = myTurn && (playable || drawn);
+        const dim = myTurn && !playable && !drawn;
+        const top = spot.y - (raised ? 12 : 0) + (dim ? 8 : 0) - (lift === card.id ? 6 : 0);
+        return (
+          <div
+            key={card.id}
+            data-card-id={card.id}
+            data-playable={playable ? "1" : "0"}
+            data-drawn={drawn ? "1" : "0"}
+            data-x={spot.x}
+            data-y={top}
+            className={`card ${playable ? "playable" : ""} ${drawn ? "drawn" : ""} ${dim ? "dimmed" : ""} ${lift === card.id ? "lift" : ""}`}
+            style={{ width: cardW, height: cardH, zIndex: raised ? 40 + index : index + 1, opacity: dealing || incoming.includes(card.id) ? 0 : dim ? 0.42 : 1, transform: `translate(${spot.x}px, ${top}px) rotate(${spot.rot}deg)`, transitionDelay: dealing ? "0ms" : `${Math.min(index, 8) * 10}ms` }}
+            onPointerDown={(event) => { dragId.current = card.id; onDown(card, event); }}
+            onPointerMove={(event) => onMove(card, event)}
+            onPointerUp={(event) => { dragId.current = null; onUp(card, event); }}
+            onPointerCancel={(event) => { dragId.current = null; onCancel(card, event.clientX, event.clientY); }}
+            dangerouslySetInnerHTML={{ __html: cardSvg(card) }}
+          />
+        );
+      })}
+    </div>
+  );
+});
+
+function TableClock({ matchDeadline, turnDeadline, myTurn, tableCode, alertedMatch, tickedSecond, onAlert }: {
+  matchDeadline: number | null;
+  turnDeadline: number | null;
+  myTurn: boolean;
+  tableCode: string;
+  alertedMatch: { current: string };
+  tickedSecond: { current: number };
+  onAlert: () => void;
+}) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    let raf = 0;
+    let lastSecond = -1;
+    const tick = () => {
+      const wall = Date.now();
+      const second = Math.floor(wall / 250);
+      if (second !== lastSecond) {
+        lastSecond = second;
+        setNow(wall);
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, []);
+  const matchLeft = matchDeadline ? Math.max(0, matchDeadline - now) : null;
+  const turnLeft = turnDeadline ? Math.max(0, turnDeadline - now) : null;
+  const clock = matchLeft ?? turnLeft;
+  const clockText = clock == null ? "" : `${String(Math.floor(clock / 60000)).padStart(2, "0")}:${String(Math.floor((clock % 60000) / 1000)).padStart(2, "0")}`;
+  const turnLeftSeconds = turnLeft == null ? null : Math.ceil(turnLeft / 1000);
+  useEffect(() => {
+    if (matchLeft == null || matchLeft > 30000 || matchLeft <= 0) return;
+    if (alertedMatch.current === tableCode) return;
+    alertedMatch.current = tableCode;
+    playSfx("alert");
+    navigator.vibrate?.([90, 40, 90]);
+    onAlert();
+  }, [matchLeft, tableCode, alertedMatch, onAlert]);
+  useEffect(() => {
+    if (!myTurn || turnLeftSeconds == null || turnLeftSeconds > 5 || turnLeftSeconds < 1) return;
+    if (tickedSecond.current === turnLeftSeconds) return;
+    tickedSecond.current = turnLeftSeconds;
+    playSfx("tick");
+  }, [myTurn, turnLeftSeconds, tickedSecond]);
+  return (
+    <div className={`timer ${matchLeft != null && matchLeft <= 30000 ? "urgent" : ""}`}>
+      <TimerIcon />
+      <span data-testid="clock">{clockText || "—"}</span>
+      {turnLeftSeconds != null && matchLeft != null && <em className={myTurn && turnLeftSeconds <= 5 ? "urgent" : ""}>{turnLeftSeconds}s</em>}
+    </div>
+  );
+}
+
+function TurnRing({ deadline, limit }: { deadline: number | null; limit: number }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    let raf = 0;
+    const tick = () => {
+      const left = deadline ? Math.max(0, deadline - Date.now()) : 0;
+      const progress = limit ? Math.max(0, Math.min(1, left / limit)) : 0;
+      ref.current?.parentElement?.style.setProperty("--p", String(progress));
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [deadline, limit]);
+  return <div ref={ref} className="turnring" />;
+}
+
+function TurnPip({ deadline }: { deadline: number }) {
+  const [seconds, setSeconds] = useState(() => Math.ceil(Math.max(0, deadline - Date.now()) / 1000));
+  useEffect(() => {
+    let raf = 0;
+    const tick = () => {
+      const next = Math.ceil(Math.max(0, deadline - Date.now()) / 1000);
+      setSeconds((cur) => (cur === next ? cur : next));
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [deadline]);
+  return <div className="turnpip">{seconds}</div>;
+}
+
+function Countdown({ readyAt }: { readyAt: number }) {
+  const [label, setLabel] = useState(() => (readyAt - Date.now() > 1860 ? "3" : readyAt - Date.now() > 930 ? "2" : "1"));
+  useEffect(() => {
+    let raf = 0;
+    const tick = () => {
+      const left = readyAt - Date.now();
+      const next = left > 1860 ? "3" : left > 930 ? "2" : left > 0 ? "1" : "";
+      setLabel((cur) => (cur === next ? cur : next));
+      if (left > 0) raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [readyAt]);
+  return <div className="countdown" data-testid="countdown">{label}</div>;
+}
+
+function DeckHint({ active, mustDraw, seq, portrait }: { active: boolean; mustDraw: boolean; seq: number; portrait: boolean }) {
+  const [show, setShow] = useState(false);
+  useEffect(() => {
+    if (!active) {
+      setShow(false);
+      return;
+    }
+    if (mustDraw) {
+      setShow(true);
+      return;
+    }
+    setShow(false);
+    let start = performance.now();
+    let raf = 0;
+    const reset = () => {
+      start = performance.now();
+      setShow(false);
+      raf = requestAnimationFrame(tick);
+    };
+    const tick = (now: number) => {
+      if (now - start >= 2500) {
+        setShow(true);
+        return;
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    window.addEventListener("pointerdown", reset);
+    raf = requestAnimationFrame(tick);
+    return () => {
+      window.removeEventListener("pointerdown", reset);
+      cancelAnimationFrame(raf);
+    };
+  }, [active, mustDraw, seq]);
+  if (!show || !active) return null;
+  return (
+    <svg className="deckarrow" data-testid="deck-arrow" style={{ left: portrait ? 24 : 226, top: portrait ? 188 : 12 }} viewBox="0 0 64 48" aria-hidden>
+      <path d="M10 12 L32 34 L54 12" fill="none" stroke="#8a5200" strokeWidth="12" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M10 6 L32 28 L54 6" fill="none" stroke="#ffe14a" strokeWidth="12" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
   );
 }
 
