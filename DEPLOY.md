@@ -10,7 +10,7 @@ Migrations `001`, `002`, and `003` are already applied. Run only:
 
 `supabase/migrations/004_cardtable_avatar.sql`
 
-The file is safe to run again. It adds a nullable `avatar` column on `cardtable.players` and sets the default icons for `owner-email-redacted` and `owner-email-redacted` when those rows still have no icon. It does not change any other schema.
+The file is safe to run again. It adds a nullable `avatar` column on `cardtable.players`. Initial defaults were set once out of band. It does not change any other schema.
 
 Older accounts, including an owner account created with the old setup code, keep their password and start with no email. That player signs in once with the old username and password, then the app asks for an email. After that, sign-in uses the email. If that older account is not needed, leave it and create a new email account instead.
 
