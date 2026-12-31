@@ -21,9 +21,9 @@ export function DeckStack() {
   );
 }
 
-export function DirectionArrows({ direction, aim }: { direction: 1 | -1; aim: number }) {
+export function DirectionArrows({ direction, aim, width = 844, height = 390, cx = 430, cy = 196 }: { direction: 1 | -1; aim: number; width?: number; height?: number; cx?: number; cy?: number }) {
   return (
-    <svg className="arrowsvg" width="844" height="390" viewBox="0 0 844 390" aria-hidden style={{ transform: `rotate(${aim}deg) scaleX(${direction === 1 ? 1 : -1})`, transformOrigin: "430px 196px" }}>
+    <svg className="arrowsvg" width={width} height={height} viewBox={`0 0 ${width} ${height}`} aria-hidden style={{ transform: `rotate(${aim}deg) scaleX(${direction === 1 ? 1 : -1})`, transformOrigin: `${cx}px ${cy}px` }}>
       <defs>
         <linearGradient id="ay" x1="0" y1="0" x2="1" y2="1">
           <stop stopColor="#fff8c8" stopOpacity=".18" />
@@ -31,8 +31,10 @@ export function DirectionArrows({ direction, aim }: { direction: 1 | -1; aim: nu
           <stop offset="1" stopColor="#ffd000" stopOpacity=".88" />
         </linearGradient>
       </defs>
-      <path d="M358 132C396 116 456 116 494 134C518 146 530 164 532 182L552 170L544 204L512 196L524 188C520 172 508 158 486 148C454 132 404 132 372 146Z" fill="url(#ay)" />
-      <path d="M494 248C456 264 396 264 358 246C334 234 322 216 320 198L300 210L308 176L340 184L328 192C332 208 344 222 366 232C398 248 448 248 480 234Z" fill="url(#ay)" />
+      <g transform={`translate(${cx - 430} ${cy - 196})`}>
+        <path d="M358 132C396 116 456 116 494 134C518 146 530 164 532 182L552 170L544 204L512 196L524 188C520 172 508 158 486 148C454 132 404 132 372 146Z" fill="url(#ay)" />
+        <path d="M494 248C456 264 396 264 358 246C334 234 322 216 320 198L300 210L308 176L340 184L328 192C332 208 344 222 366 232C398 248 448 248 480 234Z" fill="url(#ay)" />
+      </g>
     </svg>
   );
 }

@@ -165,7 +165,7 @@ svg { display: block; }
   .colorchip.flourish, .colorburst { animation-duration: .08s; }
 }
 .deckbtn { position: absolute; left: 216px; top: 65px; width: 86px; height: 70px; z-index: 6; filter: drop-shadow(0 5px 3px #11200999); }
-.discard { position: absolute; left: 374px; top: 146px; width: 112px; height: 112px; z-index: 5; }
+.discard { position: absolute; left: 374px; top: 156px; width: 112px; height: 112px; z-index: 5; }
 .discard .under { opacity: .92; }
 .arrows { position: absolute; inset: 0; z-index: 3; pointer-events: none; filter: drop-shadow(0 0 2px #ffe60080); }
 .arrows svg { width: 100%; height: 100%; }
@@ -177,8 +177,8 @@ svg { display: block; }
 .catch { position: absolute; right: 196px; top: 300px; height: 32px; z-index: 16; }
 .keep { position: absolute; left: 352px; top: 226px; z-index: 18; height: 32px; }
 .colorchip { position: absolute; left: 448px; top: 140px; width: 14px; height: 14px; border-radius: 50%; border: 2px solid #fff; z-index: 6; }
-.toast { position: absolute; left: 50%; top: 116px; transform: translateX(-50%); z-index: 20; background: #10240ccc; padding: 4px 10px; border-radius: 10px; font-size: 12px; max-width: 240px; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.errtoast { top: 116px; }
+.toast { position: absolute; left: 50%; top: 128px; transform: translateX(-50%); z-index: 20; background: #10240ccc; padding: 4px 10px; border-radius: 10px; font-size: 12px; max-width: 240px; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.errtoast { top: 128px; }
 .oppfan { position: absolute; z-index: 2; width: 160px; height: 70px; pointer-events: none; }
 .fan-left { left: 168px; top: 228px; transform-origin: 0 0; transform: matrix(.92, -.72, .18, 1.02, 0, 0); }
 .fan-right { left: 612px; top: 148px; transform-origin: 0 0; transform: matrix(.86, .70, -.08, 1.05, 0, 0); }
@@ -222,7 +222,7 @@ svg { display: block; }
 @keyframes flipin { from { transform: rotateY(90deg) scale(.8); opacity: 0; } to { transform: rotateY(0) scale(1); opacity: 1; } }
 .countdown { position: absolute; left: 50%; top: 148px; transform: translateX(-50%); z-index: 28; font: 400 84px/1 "Lilita One", sans-serif; color: #ffe27a; text-shadow: 0 0 12px #ffb000, 0 4px 0 #8a4b00; animation: pulse .9s ease infinite; pointer-events: none; }
 @keyframes pulse { 0%, 100% { transform: translateX(-50%) scale(1); opacity: 1; } 50% { transform: translateX(-50%) scale(1.12); opacity: .82; } }
-.pilepop { position: absolute; left: 50%; top: 78px; transform: translateX(-50%); z-index: 32; font: 400 72px/1 "Lilita One", sans-serif; color: #fff8d0; text-shadow: 0 0 16px #ffe14a, 0 0 28px #ffb000, 0 4px 0 #7a3b00; pointer-events: none; animation: pop 1.15s ease forwards; }
+.pilepop { position: absolute; left: 50%; top: 118px; transform: translateX(-50%); z-index: 32; font: 400 64px/1 "Lilita One", sans-serif; color: #fff8d0; text-shadow: 0 0 16px #ffe14a, 0 0 28px #ffb000, 0 4px 0 #7a3b00; pointer-events: none; animation: pop 1.15s ease forwards; }
 @keyframes pop { 0% { transform: translateX(-50%) scale(.72); opacity: 1; } 18% { transform: translateX(-50%) scale(1.12); opacity: 1; } 78% { transform: translateX(-50%) scale(1); opacity: 1; } 100% { transform: translateX(-50%) scale(1); opacity: 0; } }
 .unobubble { position: absolute; left: 50%; top: -28px; transform: translateX(-50%); z-index: 9; background: #fff; color: #d01212; border-radius: 12px; padding: 2px 8px; font: 400 14px/1.2 "Lilita One", sans-serif; box-shadow: 0 2px 0 #0004; animation: popbubble .35s ease; }
 .unobubble:after { content: ""; position: absolute; left: 50%; bottom: -6px; margin-left: -5px; border: 6px solid transparent; border-top-color: #fff; border-bottom: 0; }
@@ -236,14 +236,44 @@ svg { display: block; }
 .inlinepanel { position: absolute; left: 232px; top: 118px; width: 380px; z-index: 31; padding: 10px 14px; border-radius: 14px; background: #12351dcc; border: 2px solid #ffe27a; text-align: center; }
 .inlinepanel h2 { font: 400 20px/1.1 "Lilita One", sans-serif; margin-bottom: 4px; }
 .inlinepanel p { font-size: 13px; }
-.roundover { position: absolute; inset: 0; z-index: 34; display: grid; grid-template-columns: 1fr 1.15fr; gap: 14px; padding: 28px 24px 18px; background: #081406d9; }
-.winbanner { font-size: 52px; }
-.podium, .receipt { border-radius: 14px; background: #10240cf2; border: 2px solid #ffe27a88; padding: 12px; overflow: auto; }
-.podium { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; }
+.roundover { position: absolute; inset: 0; z-index: 34; display: grid; grid-template-columns: 1fr 1.15fr; gap: 14px; padding: 22px 20px 16px; background: #081406d9; }
+.winbanner { font-size: 46px; text-align: center; }
+.trophy { width: 54px; height: 54px; filter: drop-shadow(0 0 8px #ffe14a); }
+.winnername { font: 400 28px/1 "Lilita One", sans-serif; color: #fff4c2; }
+.podium, .receipt { border-radius: 14px; background: #10240cf2; border: 2px solid #ffe27a88; padding: 12px; overflow: hidden; }
+.podium { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; background: radial-gradient(circle at 50% 20%, #3a4a12, #10240c 70%); }
 .podium .btn, .receipt .btn { min-width: 120px; height: 40px; }
-.receipt h2 { font: 400 22px/1 "Lilita One", sans-serif; margin-bottom: 8px; }
-.receiptrow { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 8px; font-size: 12px; }
-.receiptrow span { background: #fff; color: #24301c; border-radius: 6px; padding: 2px 6px; }
+.receipt { display: flex; flex-direction: column; min-height: 0; }
+.receipt h2 { font: 400 22px/1 "Lilita One", sans-serif; margin-bottom: 6px; flex: none; }
+.receiptscroll { flex: 1; min-height: 0; overflow: auto; }
+.receiptscroll.more { mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent); padding-bottom: 12px; }
+.receiptblock { margin-bottom: 4px; }
+.receiptline { display: grid; grid-template-columns: 14px 28px 1fr auto; gap: 8px; align-items: center; padding: 2px 0; border-bottom: 1px solid #ffffff22; font-size: 13px; }
+.receiptline .chip { width: 14px; height: 14px; border-radius: 50%; border: 1px solid #fff; }
+.receipt .card.receiptcard { position: relative; left: auto; top: auto; width: 28px; height: 40px; }
+.receipttotal { display: flex; justify-content: space-between; flex: none; margin-top: 6px; padding-top: 6px; border-top: 2px solid #ffe27a; font: 400 20px/1 "Lilita One", sans-serif; color: #ffe14a; }
+.receipttotal + .receipttotal { margin-top: 4px; border-top-width: 1px; }
+.stage:not(.portrait) .receiptline { grid-template-columns: 12px 22px 1fr auto; gap: 6px; padding: 1px 0; font-size: 12px; }
+.stage:not(.portrait) .receipt .card.receiptcard { width: 22px; height: 31px; }
+.stage:not(.portrait) .receipt h2 { font-size: 18px; margin-bottom: 4px; }
+.stage:not(.portrait) .receipttotal { font-size: 18px; margin-top: 4px; padding-top: 4px; }
+.stage.portrait .timer { left: 12px; top: 8px; }
+.stage.portrait .settings { right: 12px; top: 8px; }
+.stage.portrait .chat { left: 168px; top: 792px; }
+.stage.portrait .call { right: 10px; top: 728px; width: 104px; height: 104px; }
+.stage.portrait .menubtn { right: 54px; top: 10px; }
+.stage.portrait .toast { top: 206px; }
+.stage.portrait .countdown { top: 360px; }
+.stage.portrait .pilepop { top: 214px; font-size: 56px; }
+.stage.portrait .inlinepanel { left: 16px; top: 300px; width: 358px; }
+.stage.portrait .drawnhint { top: 620px; }
+.stage.portrait .self .nametag { left: calc(100% + 8px); right: auto; top: 18px; }
+.stage.portrait .roundover { grid-template-columns: 1fr; grid-template-rows: auto 1fr; padding: 16px 12px 12px; }
+.stage.portrait .winbanner { font-size: 40px; }
+.stage.portrait .receiptline { padding: 1px 0; }
+.stage.portrait .receipt .card.receiptcard { width: 24px; height: 34px; }
+.stage.portrait .receiptline { grid-template-columns: 14px 24px 1fr auto; }
+.stage.portrait .dialog { width: 340px; }
 .audiorow { display: flex; align-items: center; gap: 10px; margin: 8px 0; }
 .audiorow input { flex: 1; }
 .themechip { font-size: 10px; padding: 0 6px; }
