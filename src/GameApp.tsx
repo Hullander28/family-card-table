@@ -5,7 +5,7 @@ import { asset, pageUrl } from "./config";
 import { DEFAULT_RULES, type Card, type Color, type PlayerView, type Rules } from "./engine";
 import { CallButtonArt, ChatIcon, DeckStack, DirectionArrows, GearIcon, MedalIcon, MenuIcon, TimerIcon } from "./tableArt";
 
-type Player = { id: string; username: string; display_name: string; is_owner: boolean; avatar_color: string };
+type Player = { id: string; username: string; email: string | null; display_name: string; is_owner: boolean; avatar_color: string };
 type Seat = { id: string; name: string; color: string; seat: number; connected: boolean };
 type TableView = {
   code: string;
@@ -104,8 +104,8 @@ function seatSpot(count: number, index: number) {
 export function GameApp() {
   const [scale, setScale] = useState(1);
   const [player, setPlayer] = useState<Player | null>(null);
-  const [setupRequired, setSetupRequired] = useState(false);
-  const [setupReady, setSetupReady] = useState(false);
+  const [authMode, setAuthMode] = useState<"signin" | "signup" | "forgot" | "email">("signin");
+  const [showPassword, setShowPassword] = useState(false);
   const [screen, setScreen] = useState<"auth" | "lobby" | "rules" | "table">("auth");
   const [mode, setMode] = useState<"duo" | "multi">("multi");
   const [maxPlayers, setMaxPlayers] = useState(4);
@@ -115,8 +115,7 @@ export function GameApp() {
   const [table, setTable] = useState<TableView | null>(null);
   const [error, setError] = useState("");
   const [joinCode, setJoinCode] = useState("");
-  const [invite, setInvite] = useState("");
-  const [inviteLink, setInviteLink] = useState("");
+  const [shareNote, setShareNote] = useState("");
   const [muted, setMuted] = useState(false);
   const [menu, setMenu] = useState(false);
   const [emotes, setEmotes] = useState(false);
@@ -144,32 +143,19 @@ export function GameApp() {
     setMuted(localStorage.getItem("card-table-muted") === "1");
     if ("serviceWorker" in navigator) navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`).catch(() => undefined);
     const params = new URLSearchParams(window.location.search);
-    if (params.get("invite")) setInvite(params.get("invite")!.toUpperCase());
-    if (params.get("table")) setJoinCode(params.get("table")!.toUpperCase());
+    if (params.get("table")) {
+      setJoinCode(params.get("table")!.toUpperCase());
+      setAuthMode("signup");
+    }
     api("auth.status").then(async (data) => {
-      setSetupRequired(data.setupRequired);
-      setSetupReady(!!data.setupReady);
       if (!data.player) return;
       setPlayer(data.player);
-      const tableCode = params.get("table")?.toUpperCase();
-      if (tableCode) {
-        try {
-          await api("table.join", { code: tableCode });
-          await openTable(tableCode);
-          return;
-        } catch {
-          setScreen("lobby");
-          return;
-        }
-      }
-      const records = await api("lobby");
-      setLobby(records);
-      if (!resumeTried.current && records.activeCode && (records.activeStatus === "waiting" || records.activeStatus === "playing")) {
-        resumeTried.current = true;
-        await openTable(records.activeCode);
+      if (!data.player.email) {
+        setAuthMode("email");
+        setScreen("auth");
         return;
       }
-      setScreen("lobby");
+      await enterAfterAuth(params.get("table")?.toUpperCase() || "");
     }).catch(() => undefined);
     return () => {
       window.removeEventListener("resize", fit);
@@ -247,38 +233,78 @@ export function GameApp() {
     return table.seats.filter((s) => s.id !== player.id).sort((a, b) => ((a.seat - mine + 6) % 6) - ((b.seat - mine + 6) % 6));
   }, [table, player]);
 
-  async function submitAuth(action: string, form: FormData) {
+  async function enterAfterAuth(tableCode = joinCode) {
+    if (tableCode) {
+      try {
+        await api("table.join", { code: tableCode });
+        await openTable(tableCode);
+        return;
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Could not join that table");
+        setScreen("lobby");
+        return;
+      }
+    }
+    const records = await api("lobby");
+    setLobby(records);
+    if (!resumeTried.current && records.activeCode && (records.activeStatus === "waiting" || records.activeStatus === "playing")) {
+      resumeTried.current = true;
+      await openTable(records.activeCode);
+      return;
+    }
+    setScreen("lobby");
+  }
+
+  async function submitAuth(action: "signin" | "signup", form: FormData) {
     setError("");
     try {
-      const op = action === "setup" ? "auth.setup" : action === "register" ? "auth.register" : "auth.login";
-      await api(op, {
-        username: String(form.get("username") ?? ""),
+      await api(action === "signup" ? "auth.register" : "auth.login", {
+        email: String(form.get("email") ?? ""),
         password: String(form.get("password") ?? ""),
         displayName: String(form.get("displayName") ?? ""),
-        invite: String(form.get("invite") ?? invite),
-        setupCode: String(form.get("setupCode") ?? ""),
       });
       const data = await api("auth.status");
       setPlayer(data.player);
-      setSetupRequired(false);
-      const records = await api("lobby");
-      setLobby(records);
-      if (joinCode) {
-        try {
-          await api("table.join", { code: joinCode });
-          await openTable(joinCode);
-          return;
-        } catch (err) {
-          setError(err instanceof Error ? err.message : "Could not join");
-        }
-      }
-      if (records.activeCode && (records.activeStatus === "waiting" || records.activeStatus === "playing")) {
-        await openTable(records.activeCode);
+      if (!data.player?.email) {
+        setAuthMode("email");
         return;
       }
-      setScreen("lobby");
+      await enterAfterAuth();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not sign in");
+    }
+  }
+
+  async function submitEmail(form: FormData) {
+    setError("");
+    try {
+      await api("auth.setEmail", { email: String(form.get("email") ?? "") });
+      const data = await api("auth.status");
+      setPlayer(data.player);
+      await enterAfterAuth();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save that email");
+    }
+  }
+
+  async function shareTable() {
+    if (!table) return;
+    const url = pageUrl(`table=${table.code}`);
+    const text = `Join my card table. Code ${table.code}`;
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: "Family Card Table", text, url });
+        setShareNote("Invite ready to send");
+        return;
+      }
+    } catch (err) {
+      if (err instanceof Error && err.name === "AbortError") return;
+    }
+    try {
+      await navigator.clipboard.writeText(url);
+      setShareNote("Link copied");
+    } catch {
+      setShareNote(url);
     }
   }
 
@@ -395,20 +421,42 @@ export function GameApp() {
 
           {screen === "auth" && (
             <section className="panel authcard">
-              <h1 className="outline">{setupRequired ? (setupReady ? "Set up the table" : "Table closed") : invite ? "Join with invite" : "Sign in"}</h1>
-              <p>{setupRequired ? (setupReady ? "Enter the owner setup code. Everyone else needs an invite." : "Owner setup is not open yet.") : "This table is invite only."}</p>
-              {(!setupRequired || setupReady) && (
-              <form onSubmit={(e) => { e.preventDefault(); submitAuth(setupRequired ? "setup" : invite ? "register" : "login", new FormData(e.currentTarget)); }}>
-                {(setupRequired || invite) && <label className="field"><span>Display name</span><input name="displayName" defaultValue={setupRequired ? "Steven" : ""} autoComplete="nickname" /></label>}
-                <label className="field"><span>Username</span><input name="username" autoComplete="username" data-testid="username" /></label>
-                <label className="field"><span>Password</span><input name="password" type="password" autoComplete={setupRequired || invite ? "new-password" : "current-password"} data-testid="password" /></label>
-                {setupRequired && <label className="field"><span>Owner setup code</span><input name="setupCode" data-testid="setup-code" autoComplete="off" /></label>}
-                {invite && !setupRequired && <label className="field"><span>Invite code</span><input name="invite" defaultValue={invite} /></label>}
-                <div className="err">{error}</div>
-                <button className="btn yellow" data-testid="auth-submit">{setupRequired ? "Create owner account" : invite ? "Create account" : "Sign in"}</button>
-              </form>
+              <h1 className="outline">{authMode === "signup" ? "Create account" : authMode === "forgot" ? "Forgot password?" : authMode === "email" ? "Add your email" : "Sign in"}</h1>
+              <p>{authMode === "forgot"
+                ? "This table cannot email a reset link."
+                : authMode === "email"
+                  ? "Your older account needs an email for next time."
+                  : joinCode
+                    ? `Sign in or create an account to join table ${joinCode}.`
+                    : "Use your email and password. You will stay signed in on this phone."}</p>
+              {authMode === "forgot" ? (
+                <>
+                  <p className="authnote">Ask Steven to help you get back in. A table host cannot reset someone else’s password.</p>
+                  <button className="btn yellow" onClick={() => { setAuthMode("signin"); setError(""); }}>Back to sign in</button>
+                </>
+              ) : authMode === "email" ? (
+                <form onSubmit={(e) => { e.preventDefault(); submitEmail(new FormData(e.currentTarget)); }}>
+                  <label className="field"><span>Email</span><input name="email" type="email" autoComplete="email" data-testid="email" /></label>
+                  <div className="err">{error}</div>
+                  <button className="btn yellow" data-testid="auth-submit">Save email</button>
+                </form>
+              ) : (
+                <form onSubmit={(e) => { e.preventDefault(); submitAuth(authMode === "signup" ? "signup" : "signin", new FormData(e.currentTarget)); }}>
+                  {authMode === "signup" && <label className="field"><span>Display name</span><input name="displayName" autoComplete="nickname" data-testid="display-name" /></label>}
+                  <label className="field"><span>Email</span><input name="email" autoComplete="email" data-testid="email" placeholder={authMode === "signin" ? "Email" : "you@example.com"} /></label>
+                  <label className="field"><span>Password</span>
+                    <span className="passrow">
+                      <input name="password" type={showPassword ? "text" : "password"} autoComplete={authMode === "signup" ? "new-password" : "current-password"} data-testid="password" />
+                      <button type="button" className="showpass" data-testid="show-password" onClick={() => setShowPassword((value) => !value)}>{showPassword ? "Hide" : "Show"}</button>
+                    </span>
+                  </label>
+                  <div className="err">{error}</div>
+                  <button className="btn yellow" data-testid="auth-submit">{authMode === "signup" ? "Create account" : "Sign in"}</button>
+                </form>
               )}
-              {!setupRequired && <button className="linkish" onClick={() => setInvite(invite ? "" : " ")}>{invite ? "Have an account? Sign in" : "Have an invite? Create an account"}</button>}
+              {authMode === "signin" && <button className="linkish" onClick={() => { setAuthMode("signup"); setError(""); }}>New here? Create an account</button>}
+              {authMode === "signup" && <button className="linkish" onClick={() => { setAuthMode("signin"); setError(""); }}>Have an account? Sign in</button>}
+              {authMode === "signin" && <button className="linkish" onClick={() => { setAuthMode("forgot"); setError(""); }}>Forgot password?</button>}
             </section>
           )}
 
@@ -417,10 +465,6 @@ export function GameApp() {
               <header className="header">
                 <div className="title outline">Game Lobby</div>
                 <div className="headertools">
-                  {player.is_owner && <button className="btn bluebtn mini" data-testid="make-invite" onClick={async () => {
-                    const data = await api("invite.create");
-                    setInviteLink(pageUrl(`invite=${data.code}`));
-                  }}>Invite</button>}
                   <button className="btn bluebtn mini" onClick={toggleMute}>{muted ? "Unmute" : "Mute"}</button>
                   <button className="btn bluebtn mini" onClick={async () => { await api("auth.logout"); writeSession(""); setPlayer(null); setScreen("auth"); }}>Sign out</button>
                   <div className="profile"><div className="avatar" style={{ width: 34, height: 34, background: player.avatar_color, fontSize: 18 }}>{player.display_name.slice(0, 1)}</div><span>Signed in as {player.display_name}</span></div>
@@ -467,19 +511,6 @@ export function GameApp() {
                   {!lobby?.recent.length && <p><span>No matches yet</span><b>—</b></p>}
                 </div>
               </section>
-              {inviteLink && (
-                <div className="overlay" onClick={() => setInviteLink("")}>
-                  <div className="dialog" onClick={(e) => e.stopPropagation()}>
-                    <h2>Invite a player</h2>
-                    <p>This link creates one account. It expires in 14 days.</p>
-                    <p className="invitelink" data-testid="invite-link">{inviteLink}</p>
-                    <div className="colors">
-                      <button className="btn yellow" onClick={() => navigator.clipboard?.writeText(inviteLink)}>Copy link</button>
-                      <button className="btn bluebtn" onClick={() => setInviteLink("")}>Close</button>
-                    </div>
-                  </div>
-                </div>
-              )}
             </>
           )}
 
@@ -529,7 +560,11 @@ export function GameApp() {
               <section className="panel waitpanel">
                 <div className="sectiontitle outline" style={{ textAlign: "center" }}>TABLE CODE</div>
                 <div className="waitcode" data-testid="waiting-code">{table.code}</div>
-                <p className="waitlink">{typeof location !== "undefined" ? pageUrl(`table=${table.code}`) : table.code}</p>
+                <p className="waitlink" data-testid="share-link">{typeof location !== "undefined" ? pageUrl(`table=${table.code}`) : table.code}</p>
+                <div className="waitactions">
+                  <button className="btn yellow sharebtn" data-testid="share-invite" onClick={() => shareTable()}>Share invite</button>
+                </div>
+                {shareNote && <p className="waitmeta">{shareNote}</p>}
                 <div className="seatrow">
                   {table.seats.map((seat) => (
                     <div className="seat" key={seat.id}>
@@ -540,7 +575,7 @@ export function GameApp() {
                 </div>
                 <p className="waitmeta">{table.seats.length} of {table.maxPlayers} seated · {THEMES.find((item) => item.id === table.theme)?.label}</p>
                 <div className="waitactions">
-                  {table.hostId === player.id && <button className="btn yellow" style={{ height: 40, width: 180 }} data-testid="start-match" onClick={() => tableAction({ action: "start" })}>Start</button>}
+                  {table.hostId === player.id && <button className="btn green" style={{ height: 40, width: 180 }} data-testid="start-match" onClick={() => tableAction({ action: "start" })}>Start</button>}
                 </div>
                 <div className="err">{error}</div>
               </section>

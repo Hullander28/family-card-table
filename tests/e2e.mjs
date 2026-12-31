@@ -2,67 +2,42 @@ import { chromium } from "playwright";
 import assert from "node:assert/strict";
 
 const BASE = process.env.BASE_URL || "http://127.0.0.1:4173/family-card-table/";
-const SETUP = process.env.SETUP_CODE || "";
 const VIEW = { width: 844, height: 390 };
 
-async function fresh(browser) {
-  const context = await browser.newContext({ viewport: VIEW, isMobile: true, hasTouch: true });
+async function fresh(browser, url = BASE) {
+  const context = await browser.newContext({
+    viewport: VIEW,
+    isMobile: true,
+    hasTouch: true,
+    permissions: ["clipboard-read", "clipboard-write"],
+  });
   const page = await context.newPage();
   page.setDefaultTimeout(20000);
-  await page.goto(BASE, { waitUntil: "networkidle" });
+  await page.goto(url, { waitUntil: "networkidle" });
   return { context, page };
 }
 
-async function signIn(page, { username, password, displayName, invite, setup }) {
-  if (setup) {
-    await page.getByTestId("setup-code").fill(SETUP);
-    await page.getByTestId("username").fill(username);
-    await page.getByTestId("password").fill(password);
-    await page.locator('input[name="displayName"]').fill(displayName);
-    await page.getByTestId("auth-submit").click();
-  } else if (invite) {
-    await page.goto(`${BASE}?invite=${invite}`, { waitUntil: "networkidle" });
-    const lobbyAlready = await page.getByText("Game Lobby").count();
-    if (!lobbyAlready) {
-      await page.locator('input[name="displayName"]').fill(displayName);
-      await page.getByTestId("username").fill(username);
-      await page.getByTestId("password").fill(password);
-      await page.getByTestId("auth-submit").click();
-      const outcome = await Promise.race([
-        page.locator('[data-screen="lobby"], [data-screen="table"]').waitFor().then(() => "in"),
-        page.locator(".err").filter({ hasText: /taken|wrong|invite/i }).waitFor().then(() => "taken"),
-      ]);
-      if (outcome === "taken") {
-        await page.getByText("Have an account? Sign in").click();
-        await page.getByTestId("username").fill(username);
-        await page.getByTestId("password").fill(password);
-        await page.getByTestId("auth-submit").click();
-      }
-    }
-  } else {
-    await page.getByTestId("username").fill(username);
-    await page.getByTestId("password").fill(password);
-    await page.getByTestId("auth-submit").click();
+async function createAccount(page, { email, password, displayName }) {
+  if (await page.getByText("Have an account? Sign in").count()) {
+    // already on the create-account form
+  } else if (await page.getByText("New here? Create an account").count()) {
+    await page.getByText("New here? Create an account").click();
   }
+  await page.getByTestId("display-name").fill(displayName);
+  await page.getByTestId("email").fill(email);
+  await page.getByTestId("password").fill(password);
+  await page.getByTestId("auth-submit").click();
   await page.locator('[data-screen="lobby"], [data-screen="table"]').waitFor();
-  if (await page.getByTestId("hand").count()) {
-    await page.getByLabel("Table menu").click();
-    await page.getByRole("button", { name: "Lobby" }).click();
-  }
-  if (await page.getByTestId("to-lobby").count()) await page.getByTestId("to-lobby").click();
-  if (await page.getByText("Waiting Room").count()) await page.getByText("Leave").click();
-  await page.getByText("Game Lobby").waitFor();
 }
 
-async function makeInvite(page) {
-  await page.getByTestId("make-invite").click();
-  await page.getByTestId("invite-link").waitFor();
-  const text = await page.getByTestId("invite-link").innerText();
-  assert.match(text, /\/family-card-table\/\?invite=[A-Z0-9]+/);
-  const match = text.match(/invite=([A-Z0-9]+)/);
-  assert.ok(match, `invite missing in ${text}`);
-  await page.getByRole("button", { name: "Close" }).click();
-  return match[1];
+async function signIn(page, email, password) {
+  if (await page.getByText("Have an account? Sign in").count()) {
+    await page.getByText("Have an account? Sign in").click();
+  }
+  await page.getByTestId("email").fill(email);
+  await page.getByTestId("password").fill(password);
+  await page.getByTestId("auth-submit").click();
+  await page.locator('[data-screen="lobby"], [data-screen="table"]').waitFor();
 }
 
 async function disableTimers(page) {
@@ -161,28 +136,20 @@ async function playMatch(pages, label) {
   throw new Error(`${label}: match did not finish`);
 }
 
-assert.ok(SETUP, "SETUP_CODE is required for the local owner setup");
 assert.match(BASE, /\/family-card-table\/$/);
 
 const browser = await chromium.launch({ headless: true, args: ["--no-sandbox"] });
 try {
-  const closed = await fresh(browser);
-  const closedText = await closed.page.locator("h1").innerText();
-  if (closedText.includes("Table closed") || closedText.includes("Set up the table")) {
-    const claimable = await closed.page.getByTestId("auth-submit").count();
-    if (!SETUP) assert.equal(claimable, 0);
-  }
-  await closed.context.close();
-
   const steven = await fresh(browser);
-  const setupVisible = await steven.page.getByText("Set up the table").count();
-  if (setupVisible) await signIn(steven.page, { username: "steven", password: "table1", displayName: "Steven", setup: true });
-  else await signIn(steven.page, { username: "steven", password: "table1" });
+  await steven.page.getByText("New here? Create an account").click();
+  await steven.page.getByTestId("show-password").click();
+  assert.equal(await steven.page.getByTestId("password").getAttribute("type"), "text");
+  await createAccount(steven.page, { email: "steven@example.com", password: "table1", displayName: "Steven" });
+  await steven.page.getByText("Game Lobby").waitFor();
 
-  const inviteB = await makeInvite(steven.page);
-  const britt = await fresh(browser);
-  await signIn(britt.page, { username: "britt", password: "table1", displayName: "Britt", invite: inviteB });
-  assert.equal(await britt.page.getByTestId("make-invite").count(), 0);
+  await steven.page.reload({ waitUntil: "networkidle" });
+  await steven.page.getByText("Game Lobby").waitFor();
+  console.log("session stayed signed in after reload");
 
   await steven.page.getByTestId("mode-duo").click();
   await steven.page.getByTestId("create-table").click();
@@ -191,42 +158,32 @@ try {
   await steven.page.getByTestId("confirm-create").click();
   await steven.page.getByTestId("waiting-code").waitFor();
   const duoCode = (await steven.page.getByTestId("waiting-code").innerText()).trim();
-  const duoLink = await steven.page.locator(".waitlink").innerText();
-  assert.match(duoLink, new RegExp(`/family-card-table/\\?table=${duoCode}`));
+  assert.match(duoCode, /^[A-HJ-NP-Z2-9]{6}$/);
+  const shareLink = (await steven.page.getByTestId("share-link").innerText()).trim();
+  assert.match(shareLink, new RegExp(`/family-card-table/\\?table=${duoCode}`));
+  await steven.page.getByTestId("share-invite").click();
+  await steven.page.getByText(/Link copied|Invite ready|family-card-table/).waitFor();
 
-  const linked = await browser.newContext({ viewport: VIEW, isMobile: true, hasTouch: true });
-  const linkedPage = await linked.newPage();
-  await linkedPage.goto(`${BASE}?table=${duoCode}`, { waitUntil: "networkidle" });
-  await linkedPage.getByTestId("username").fill("britt");
-  await linkedPage.getByTestId("password").fill("table1");
-  await linkedPage.getByTestId("auth-submit").click();
-  await linkedPage.getByTestId("waiting-code").waitFor();
-  await linked.close();
-
-  await britt.page.getByTestId("table-code").fill(duoCode);
-  await britt.page.getByTestId("join-table").click();
+  const britt = await fresh(browser, shareLink);
+  await britt.page.getByText(`join table ${duoCode}`).waitFor();
+  await createAccount(britt.page, { email: "britt@example.com", password: "table1", displayName: "Britt" });
   await britt.page.getByTestId("waiting-code").waitFor();
+  assert.equal((await britt.page.getByTestId("waiting-code").innerText()).trim(), duoCode);
+
   await steven.page.getByTestId("start-match").click();
   await steven.page.getByTestId("hand").waitFor();
   await britt.page.getByTestId("hand").waitFor();
-  const bg = await steven.page.locator("img.bg").getAttribute("src");
-  assert.match(bg || "", /\/family-card-table\/themes\//);
-  await playMatch([steven.page, britt.page], "2-player");
-  await steven.page.getByTestId("rematch").click();
-  await britt.page.getByTestId("rematch").click();
-  await steven.page.getByTestId("hand").waitFor();
-  console.log("2-player rematch started");
+  await playMatch([steven.page, britt.page], "2-player share link");
   for (const page of [steven.page, britt.page]) {
-    await page.getByLabel("Table menu").click();
-    await page.getByRole("button", { name: "Lobby" }).click();
+    await page.getByTestId("to-lobby").click();
     await page.getByText("Game Lobby").waitFor();
   }
 
   const guests = [];
-  for (const name of ["player3", "player4"]) {
-    const code = await makeInvite(steven.page);
+  for (const [email, name] of [["player3@example.com", "Player 3"], ["player4@example.com", "Player 4"]]) {
     const guest = await fresh(browser);
-    await signIn(guest.page, { username: name, password: "table1", displayName: name === "player3" ? "Player 3" : "Player 4", invite: code });
+    await createAccount(guest.page, { email, password: "table1", displayName: name });
+    await guest.page.getByText("Game Lobby").waitFor();
     guests.push(guest);
   }
 
@@ -236,7 +193,17 @@ try {
   await steven.page.locator(".count", { hasText: "4" }).click();
   await steven.page.getByTestId("confirm-create").click();
   const multiCode = (await steven.page.getByTestId("waiting-code").innerText()).trim();
-  for (const guest of [britt, ...guests]) {
+  const multiLink = (await steven.page.getByTestId("share-link").innerText()).trim();
+
+  const linked = await fresh(browser, multiLink);
+  await signIn(linked.page, "britt@example.com", "table1");
+  await linked.page.getByTestId("waiting-code").waitFor();
+  await linked.context.close();
+
+  await britt.page.getByTestId("table-code").fill(multiCode);
+  await britt.page.getByTestId("join-table").click();
+  await britt.page.getByTestId("waiting-code").waitFor();
+  for (const guest of guests) {
     await guest.page.getByTestId("table-code").fill(multiCode);
     await guest.page.getByTestId("join-table").click();
     await guest.page.getByTestId("waiting-code").waitFor();
@@ -244,7 +211,7 @@ try {
   await steven.page.getByTestId("start-match").click();
   const four = [steven.page, britt.page, guests[0].page, guests[1].page];
   for (const page of four) await page.getByTestId("hand").waitFor();
-  await playMatch(four, "4-player");
+  await playMatch(four, "4-player code join");
   console.log("e2e ok");
 } finally {
   await browser.close();

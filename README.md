@@ -6,7 +6,7 @@ Invite-only card table for GitHub Pages, with a private Supabase backend.
 - Frontend: static Vite app, base path `/family-card-table/`
 - Backend: Supabase edge function `cardtable_api` and private schema `cardtable`
 
-See [DEPLOY.md](DEPLOY.md) for the migration order, owner setup hash, function settings, and smoke test.
+See [DEPLOY.md](DEPLOY.md) for the email migration, function settings, and smoke test.
 
 ## Local check
 

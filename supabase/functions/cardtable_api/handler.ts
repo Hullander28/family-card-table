@@ -20,6 +20,7 @@ export type Sql = {
 type Player = {
   id: string;
   username: string;
+  email: string | null;
   display_name: string;
   is_owner: boolean;
   avatar_color: string;
@@ -123,6 +124,20 @@ function validUsername(value: string) {
   return /^[a-z0-9_]{3,20}$/.test(value);
 }
 
+function cleanEmail(value: string) {
+  return value.trim().toLowerCase();
+}
+
+function validEmail(value: string) {
+  return value.length >= 6 && value.length <= 120 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
+}
+
+function usernameFromEmail(email: string) {
+  const local = email.split("@")[0]?.replace(/[^a-z0-9_]/g, "") ?? "";
+  const base = (local.length >= 3 ? local : `player${local}`).slice(0, 16);
+  return base;
+}
+
 function validPassword(value: string) {
   return value.length >= 6 && value.length <= 72;
 }
@@ -151,7 +166,7 @@ async function currentPlayer(sql: Sql, request: Request): Promise<Player | null>
   const token = request.headers.get("x-cardtable-session") ?? "";
   if (!token) return null;
   const rows = await sql.query<Player>(
-    `select p.id, p.username, p.display_name, p.is_owner, p.avatar_color
+    `select p.id, p.username, p.email, p.display_name, p.is_owner, p.avatar_color
      from cardtable.sessions s
      join cardtable.players p on p.id = s.player_id
      where s.token_hash = $1 and s.expires_at > now()`,
@@ -173,16 +188,6 @@ async function createSession(sql: Sql, playerId: string) {
     [await sha256(token), playerId],
   );
   return token;
-}
-
-async function ownerExists(sql: Sql) {
-  const rows = await sql.query<{ n: string }>("select count(*)::text as n from cardtable.players where is_owner");
-  return Number(rows[0]?.n ?? 0) > 0;
-}
-
-async function setupReady(sql: Sql) {
-  const rows = await sql.query("select 1 from cardtable.owner_setup where id = 1 and used_at is null");
-  return rows.length > 0;
 }
 
 async function rateLimited(sql: Sql, username: string, ipHash: string) {
@@ -397,11 +402,7 @@ export async function handle(request: Request, sql: Sql) {
 
     if (op === "auth.status") {
       const player = await currentPlayer(sql, request);
-      return json({
-        player,
-        setupRequired: !(await ownerExists(sql)),
-        setupReady: await setupReady(sql),
-      }, 200, origin);
+      return json({ player }, 200, origin);
     }
 
     if (op === "auth.logout") {
@@ -410,100 +411,84 @@ export async function handle(request: Request, sql: Sql) {
       return json({ ok: true }, 200, origin);
     }
 
-    if (op === "auth.login" || op === "auth.setup" || op === "auth.register") {
-      const username = cleanUsername(String(body.username ?? ""));
+    if (op === "auth.setup" || op === "invite.create") {
+      throw new HttpError("Accounts now use email and password. Refresh the page and create an account.", 410);
+    }
+
+    if (op === "auth.login" || op === "auth.register") {
       const password = String(body.password ?? "");
-      if (!validUsername(username) || !validPassword(password)) {
-        throw new HttpError("Use a 3–20 character username and a password of at least 6 characters.");
-      }
       const ipHash = await sha256(clientIp(request));
-      if (await rateLimited(sql, username, ipHash)) throw new HttpError("Too many sign-in attempts. Try again later.", 429);
 
       if (op === "auth.login") {
-        const rows = await sql.query<{ id: string; password_hash: string }>(
-          "select id, password_hash from cardtable.players where username = $1",
-          [username],
-        );
+        const identifier = cleanEmail(String(body.email ?? body.username ?? ""));
+        if (!identifier || !validPassword(password)) {
+          throw new HttpError("Enter your email and a password of at least 6 characters.");
+        }
+        if (await rateLimited(sql, identifier, ipHash)) {
+          throw new HttpError("Too many sign-in attempts. Try again in a few minutes.", 429);
+        }
+        const rows = identifier.includes("@")
+          ? await sql.query<{ id: string; password_hash: string; email: string | null }>(
+            "select id, password_hash, email from cardtable.players where lower(email) = $1",
+            [identifier],
+          )
+          : await sql.query<{ id: string; password_hash: string; email: string | null }>(
+            "select id, password_hash, email from cardtable.players where username = $1 and email is null",
+            [identifier],
+          );
         const ok = !!rows[0] && await verifyPassword(password, rows[0].password_hash);
-        await recordAttempt(sql, username, ipHash, ok);
-        if (!ok || !rows[0]) throw new HttpError("Username or password is wrong.", 401);
+        await recordAttempt(sql, identifier, ipHash, ok);
+        if (!ok || !rows[0]) throw new HttpError("Email or password is wrong.", 401);
         return json({ ok: true, session: await createSession(sql, rows[0].id) }, 200, origin);
       }
 
+      const email = cleanEmail(String(body.email ?? ""));
       const displayName = String(body.displayName ?? "").trim();
-      if (!validDisplayName(displayName)) throw new HttpError("Enter a display name.");
-
-      if (op === "auth.setup") {
-        if (await ownerExists(sql)) throw new HttpError("The owner account already exists. Ask for an invite.", 403);
-        const setupCode = String(body.setupCode ?? "").trim();
-        if (!setupCode) throw new HttpError("Enter the owner setup code.", 403);
-        const codeHash = await sha256(setupCode);
-        const open = await sql.query(
-          "select 1 from cardtable.owner_setup where id = 1 and used_at is null and code_hash = $1",
-          [codeHash],
-        );
-        if (!open[0]) {
-          await recordAttempt(sql, username, ipHash, false);
-          throw new HttpError("That owner setup code is wrong or already used.", 403);
-        }
-        const id = crypto.randomUUID();
-        const color = AVATARS[Math.floor(Math.random() * AVATARS.length)];
-        await sql.query(
-          `insert into cardtable.players (id, username, display_name, password_hash, is_owner, avatar_color)
-           values ($1, $2, $3, $4, true, $5)`,
-          [id, username, displayName, await hashPassword(password), color],
-        );
-        const claimed = await sql.query(
-          `update cardtable.owner_setup
-           set used_at = now()
-           where id = 1 and used_at is null and code_hash = $1
-           returning id`,
-          [codeHash],
-        );
-        if (!claimed[0]) {
-          await sql.query("delete from cardtable.players where id = $1", [id]);
-          throw new HttpError("That owner setup code is wrong or already used.", 403);
-        }
-        await recordAttempt(sql, username, ipHash, true);
-        return json({ ok: true, session: await createSession(sql, id) }, 200, origin);
+      if (!validEmail(email)) throw new HttpError("Enter a valid email address.");
+      if (!validPassword(password)) throw new HttpError("Use a password of at least 6 characters.");
+      if (!validDisplayName(displayName)) throw new HttpError("Enter a display name, up to 18 characters.");
+      if (await rateLimited(sql, email, ipHash)) {
+        throw new HttpError("Too many sign-in attempts. Try again in a few minutes.", 429);
       }
+      const taken = await sql.query("select 1 from cardtable.players where lower(email) = $1", [email]);
+      if (taken.length) throw new HttpError("That email already has an account. Sign in instead.", 409);
 
-      const invite = String(body.invite ?? "").trim().toUpperCase();
-      const taken = await sql.query("select 1 from cardtable.players where username = $1", [username]);
-      if (taken.length) throw new HttpError("That username is taken.", 409);
+      let username = usernameFromEmail(email);
+      for (let i = 0; i < 6; i++) {
+        const used = await sql.query("select 1 from cardtable.players where username = $1", [username]);
+        if (!used.length && validUsername(username)) break;
+        username = `${usernameFromEmail(email).slice(0, 12)}${newCode(4).toLowerCase()}`;
+      }
       const id = crypto.randomUUID();
       const color = AVATARS[Math.floor(Math.random() * AVATARS.length)];
-      await sql.query(
-        `insert into cardtable.players (id, username, display_name, password_hash, is_owner, avatar_color)
-         values ($1, $2, $3, $4, false, $5)`,
-        [id, username, displayName, await hashPassword(password), color],
-      );
-      const claimed = await sql.query(
-        `update cardtable.invites set used_by = $2
-         where code = $1 and used_by is null and expires_at > now()
-         returning code`,
-        [invite, id],
-      );
-      if (!claimed[0]) {
-        await sql.query("delete from cardtable.players where id = $1", [id]);
-        throw new HttpError("That invite is missing, used, or expired.", 403);
+      try {
+        await sql.query(
+          `insert into cardtable.players (id, username, email, display_name, password_hash, is_owner, avatar_color)
+           values ($1, $2, $3, $4, $5, false, $6)`,
+          [id, username, email, displayName, await hashPassword(password), color],
+        );
+      } catch {
+        throw new HttpError("That email already has an account. Sign in instead.", 409);
       }
+      await recordAttempt(sql, email, ipHash, true);
       return json({ ok: true, session: await createSession(sql, id) }, 200, origin);
     }
 
+    if (op === "auth.setEmail") {
+      const player = await requirePlayer(sql, request);
+      if (player.email) throw new HttpError("This account already has an email.");
+      const email = cleanEmail(String(body.email ?? ""));
+      if (!validEmail(email)) throw new HttpError("Enter a valid email address.");
+      const taken = await sql.query("select 1 from cardtable.players where lower(email) = $1", [email]);
+      if (taken.length) throw new HttpError("That email already has an account. Sign in instead.", 409);
+      await sql.query("update cardtable.players set email = $2 where id = $1 and email is null", [player.id, email]);
+      return json({ ok: true }, 200, origin);
+    }
+
     const player = await requirePlayer(sql, request);
+    if (!player.email) throw new HttpError("Add your email to keep this account.", 403);
 
     if (op === "lobby") return json(await lobbyFor(sql, player), 200, origin);
-
-    if (op === "invite.create") {
-      if (!player.is_owner) throw new HttpError("Only the owner can create invites.", 403);
-      const code = newCode(8);
-      await sql.query(
-        "insert into cardtable.invites (code, created_by, expires_at) values ($1, $2, now() + interval '14 days')",
-        [code, player.id],
-      );
-      return json({ code }, 200, origin);
-    }
 
     if (op === "table.create") {
       const mode = body.mode === "duo" ? "duo" : "multi";

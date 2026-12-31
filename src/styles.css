@@ -113,23 +113,29 @@ svg { display: block; }
 .themechip.on { background: #ffe14a; color: #3a2a08; }
 .summary { font-size: 12px; }
 
-.authcard { position: absolute; left: 172px; top: 14px; width: 500px; height: 362px; padding: 12px 22px 10px; z-index: 4; }
-.authcard h1 { font: 400 26px/1 "Lilita One", sans-serif; text-align: center; margin-bottom: 4px; }
-.authcard p { font-size: 13px; text-align: center; margin-bottom: 6px; }
+.authcard { position: absolute; left: 112px; top: 8px; width: 620px; height: 374px; padding: 10px 26px 8px; z-index: 4; }
+.authcard h1 { font: 400 30px/1 "Lilita One", sans-serif; text-align: center; margin-bottom: 3px; }
+.authcard p { font-size: 14px; text-align: center; margin-bottom: 4px; }
 .field { display: block; margin: 4px 0; }
-.field span { display: block; font-size: 12px; margin-bottom: 2px; }
-.field input { width: 100%; height: 30px; border-radius: 8px; border: 2px solid #1e508c; padding: 0 10px; font: inherit; color: #24301c; background: #fffdf0; }
-.authcard .btn { width: 100%; height: 34px; margin-top: 6px; }
-.err { color: #ffe08a; font-size: 12px; text-align: center; min-height: 16px; }
-.linkish { display: block; width: 100%; margin-top: 4px; font-size: 12px; text-decoration: underline; }
+.field span { display: block; font-size: 14px; margin-bottom: 3px; }
+.field input { width: 100%; height: 40px; border-radius: 10px; border: 2px solid #1e508c; padding: 0 12px; font: inherit; font-size: 16px; color: #24301c; background: #fffdf0; }
+.passrow { display: flex; gap: 8px; align-items: center; width: 100%; }
+.passrow input { flex: 1; width: auto; min-width: 0; }
+.showpass { height: 40px; min-width: 78px; border-radius: 10px; background: #1e508c; color: #fff; font-size: 14px; }
+.authcard .btn { width: 100%; height: 42px; margin-top: 6px; font-size: 20px; }
+.err { color: #ffe08a; font-size: 14px; text-align: center; min-height: 16px; }
+.linkish { display: block; width: 100%; margin-top: 4px; font-size: 15px; text-decoration: underline; }
+.authnote { font-size: 13px; text-align: center; margin-top: 4px; }
 
 .seatrow { display: flex; gap: 10px; justify-content: center; margin-top: 14px; flex-wrap: wrap; }
 .seat { width: 92px; text-align: center; font-size: 12px; }
-.seat .avatar { width: 54px; height: 54px; margin: 0 auto 6px; font-size: 28px; }
-.waitcode { font: 400 36px/1 "Lilita One", sans-serif; text-align: center; letter-spacing: 3px; margin-top: 8px; }
-.waitpanel { left: 90px; top: 64px; width: 664px; height: 292px; padding: 14px 16px; }
-.waitlink, .waitmeta { text-align: center; font-size: 12px; margin-top: 6px; }
-.waitactions { display: flex; justify-content: center; margin-top: 12px; }
+.seat .avatar { width: 46px; height: 46px; margin: 0 auto 4px; font-size: 24px; }
+.waitcode { font: 400 34px/1 "Lilita One", sans-serif; text-align: center; letter-spacing: 3px; margin-top: 4px; }
+.waitpanel { left: 70px; top: 56px; width: 704px; height: 324px; padding: 10px 16px; }
+.waitlink, .waitmeta { text-align: center; font-size: 12px; margin-top: 3px; }
+.waitactions { display: flex; justify-content: center; gap: 12px; margin-top: 8px; }
+.sharebtn { height: 44px; min-width: 220px; font-size: 20px; }
+.seatrow { margin-top: 8px; }
 
 .timer { position: absolute; left: 44px; top: 6px; height: 35px; padding: 0 13px 0 8px; display: flex; align-items: center; gap: 7px; z-index: 10; font-size: 20px; font-weight: 1000; color: #fff4a3; background: #1d3316e6; border: 1px solid #d7e7a055; border-radius: 20px; }
 .timer em { font-style: normal; font-size: 12px; color: #fff; background: #0006; border-radius: 8px; padding: 2px 5px; }

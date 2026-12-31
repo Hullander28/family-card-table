@@ -4,63 +4,42 @@ Public site: `https://hullander28.github.io/family-card-table/`
 
 Backend stays in the existing Supabase project `iron-theater-1942`. Do not change that project's Auth settings, Data API settings, `auth.users`, or any Iron Theater tables and functions. This app uses only the private `cardtable` schema and the `cardtable_api` edge function.
 
-## 1. Apply the SQL migrations
+## 1. Apply the new SQL migration
 
-In the Supabase SQL editor, or with `apply_migration`, run these files in order:
+Migrations `001` and `002` are already applied. Run only:
 
-1. `supabase/migrations/001_cardtable_schema.sql`
-2. `supabase/migrations/002_cardtable_security.sql`
+`supabase/migrations/003_cardtable_email.sql`
 
-Both files are safe to run again. They do not insert the owner setup code.
+The file is safe to run again. It adds a nullable `email` column and a case-insensitive unique index. It does not delete existing players.
 
-## 2. Store the owner setup code hash
+Older accounts, including an owner account created with the old setup code, keep their password and start with no email. That player signs in once with the old username and password, then the app asks for an email. After that, sign-in uses the email. If that older account is not needed, leave it and create a new email account instead.
 
-Choose a long random code. Keep the code itself offline. Store only its SHA-256 hex digest.
-
-```bash
-node -e 'const c = process.argv[1]; crypto.subtle.digest("SHA-256", new TextEncoder().encode(c)).then((b) => console.log([...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join("")))' 'PASTE-THE-CODE-HERE'
-```
-
-Then insert the hash. Do this before anyone opens the site. The first visitor cannot become the owner.
-
-```sql
-insert into cardtable.owner_setup (id, code_hash)
-values (1, 'PASTE-THE-SHA256-HEX-HERE')
-on conflict (id) do update
-set code_hash = excluded.code_hash,
-    used_at = null
-where cardtable.owner_setup.used_at is null
-  and not exists (select 1 from cardtable.players where is_owner);
-```
-
-Give the plaintext code only to the owner. After the owner account is created, the hash row is marked used and the code cannot be reused.
-
-## 3. Deploy the edge function
+## 2. Redeploy the edge function
 
 Deploy `supabase/functions/cardtable_api` as the function name `cardtable_api`.
 
 - `verify_jwt`: `false`
 - The function checks the public publishable key and its own session token. It does not use Supabase Auth.
-- Supabase provides `SUPABASE_DB_URL` to the function. No extra secret is required for the database URL.
+- Supabase provides `SUPABASE_DB_URL` to the function.
 - Optional: set `CARDTABLE_CLIENT_KEY` only if the publishable key changes.
 
-The function connects to Postgres, starts a transaction, and `SET LOCAL ROLE cardtable_api` so row security applies.
+Deploy the function after migration `003`, because sign-in now reads `cardtable.players.email`.
 
-## 4. Publish the static site
+## 3. Publish the static site
 
-Push this repository to `Hullander28/family-card-table` with `main` as the default branch.
+Push this repository to `Hullander28/family-card-table` with `main` as the default branch. The workflow `.github/workflows/pages.yml` builds the Vite app with base path `/family-card-table/`.
 
-In the repository settings, set Pages to deploy from GitHub Actions. The workflow `.github/workflows/pages.yml` builds the Vite app with base path `/family-card-table/` and publishes `dist`.
+Anyone can create an account with email, password, and a display name. There is no setup code and no single-use invite.
 
-Invite links look like `https://hullander28.github.io/family-card-table/?invite=CODE`.
 Table links look like `https://hullander28.github.io/family-card-table/?table=CODE`.
-Those query links work on Pages without server rewrites.
+Opening that link asks the person to sign up or sign in, then seats them at the table.
 
-## 5. Smoke test
+## 4. Smoke test
 
-1. Open `https://hullander28.github.io/family-card-table/`. Before the hash is stored, the page should say owner setup is not open. After the hash is stored, it should ask for the owner setup code.
-2. Create the owner account with that code. A second setup attempt must fail.
-3. Create an invite. Open the invite link in a private window and create one guest account. The same invite must not create a second account.
-4. Start a 2-player table from the `?table=` link and confirm each player sees only their own cards.
-5. Confirm the browser network log never returns `game_state` or another player's hand.
-6. Confirm `https://hullander28.github.io/family-card-table/robots.txt` disallows crawling, and the page source includes `noindex`.
+1. Open `https://hullander28.github.io/family-card-table/` and create an account with email and password.
+2. Reload the page and confirm the same phone stays signed in.
+3. Create a table, tap Share invite, and open that link in a private window. Create a second account and confirm it lands in the waiting room.
+4. Join the same kind of table from the lobby with the short table code.
+5. If an older username account exists, sign in with that username once, add an email, and confirm later sign-in uses the email.
+6. Confirm the browser network log never returns `game_state` or another player's hand.
+7. Confirm `robots.txt` disallows crawling and the page source includes `noindex`.

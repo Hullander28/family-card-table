@@ -1,4 +1,4 @@
-const CACHE = "card-table-pages-v1";
+const CACHE = "card-table-pages-v2";
 const BASE = "/family-card-table/";
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll([BASE, `${BASE}manifest.webmanifest`, `${BASE}icon.svg`])));
