@@ -1,4 +1,4 @@
-type Sfx = "deal" | "play" | "draw" | "wild" | "skip" | "reverse" | "plus" | "uno" | "turn" | "win" | "lose";
+type Sfx = "deal" | "play" | "draw" | "wild" | "skip" | "reverse" | "plus" | "uno" | "turn" | "win" | "lose" | "slam" | "alert" | "tick" | "dump";
 
 const MUSIC_KEY = "card-table-music";
 const SFX_KEY = "card-table-sfx";
@@ -115,6 +115,10 @@ export function playSfx(kind: Sfx) {
   else if (kind === "turn") { tone(587, t, 0.09, "sine", 0.18, sfxGain); tone(784, t + 0.08, 0.12, "sine", 0.16, sfxGain); }
   else if (kind === "win") { [523, 659, 784, 1046].forEach((f, i) => tone(f, t + i * 0.1, 0.16, "sine", 0.2, sfxGain!)); }
   else if (kind === "lose") { [392, 330, 262].forEach((f, i) => tone(f, t + i * 0.12, 0.18, "triangle", 0.18, sfxGain!)); }
+  else if (kind === "slam") { noise(t, 0.07, 0.42); tone(180, t, 0.08, "square", 0.16, sfxGain); tone(520, t + 0.02, 0.06, "triangle", 0.1, sfxGain); }
+  else if (kind === "dump") { noise(t, 0.05, 0.28); tone(300, t, 0.07, "triangle", 0.14, sfxGain); }
+  else if (kind === "alert") { tone(740, t, 0.12, "square", 0.16, sfxGain); tone(740, t + 0.16, 0.12, "square", 0.16, sfxGain); tone(980, t + 0.32, 0.18, "square", 0.14, sfxGain); }
+  else if (kind === "tick") { tone(880, t, 0.045, "square", 0.12, sfxGain); }
 }
 
 export function audioSettings() {

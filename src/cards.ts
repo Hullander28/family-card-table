@@ -15,6 +15,7 @@ export function cardLabel(card: Card) {
   if (card.rank === "wild") return "Wild";
   if (card.rank === "skip") return "Skip";
   if (card.rank === "reverse") return "Reverse";
+  if (card.rank === "discardAll") return "All";
   return card.rank;
 }
 
@@ -50,7 +51,24 @@ function cornerIndex(card: Card, color: string) {
   return `<text x="17" y="26" text-anchor="middle" font-family="Poppins, Nunito, sans-serif" font-weight="900" font-style="italic" font-size="${size}" fill="#fff" stroke="#1a1a1a" stroke-width="2.4" paint-order="stroke">${label}</text>`;
 }
 
+function discardIcon(scale = 1) {
+  return `<g transform="scale(${scale})" fill="#fff" stroke="#fff" stroke-linejoin="round">
+    <rect x="-16" y="-20" width="13" height="20" rx="1.6" transform="rotate(-22)" fill="#fff" stroke="none"/>
+    <rect x="-6.5" y="-22" width="13" height="20" rx="1.6" fill="#fff" stroke="none"/>
+    <rect x="3" y="-20" width="13" height="20" rx="1.6" transform="rotate(22)" fill="#fff" stroke="none"/>
+    <path d="M0 -2v14" fill="none" stroke="#fff" stroke-width="3.2" stroke-linecap="round"/>
+    <path d="M-6 8L0 16L6 8" fill="none" stroke="#fff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M-14 20H14" fill="none" stroke="#fff" stroke-width="3.2" stroke-linecap="round"/>
+  </g>`;
+}
+
 export function cardSvg(card: Card) {
+  if (card.rank === "discardAll" && card.color !== "wild") {
+    const color = COL[card.color];
+    const corner = `<g transform="translate(16 22)">${discardIcon(0.42)}</g>`;
+    const bottom = `<g transform="rotate(180 50 72.5)">${corner}</g>`;
+    return `<svg viewBox="0 0 100 145" xmlns="http://www.w3.org/2000/svg"><rect x="1" y="1" width="98" height="143" rx="10" fill="#fffdf6"/><rect x="5" y="5" width="90" height="135" rx="8" fill="${color}"/><g transform="translate(50 68)">${discardIcon(1.15)}</g>${corner}${bottom}</svg>`;
+  }
   if (card.color === "wild") {
     const clip = `w${++uid}`;
     const corner = card.rank === "wild4"

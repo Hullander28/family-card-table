@@ -163,6 +163,8 @@ function normalizeRules(input: Partial<Rules> | null | undefined): Rules {
   else if (input && input.fastTimer === true && input.turnSeconds == null) merged.turnSeconds = 5;
   else if (!allowed.has(merged.turnSeconds)) merged.turnSeconds = 30;
   merged.fastTimer = merged.turnSeconds > 0;
+  merged.discardAll = merged.discardAll !== false;
+  merged.mustPlayDrawn = merged.mustPlayDrawn !== false;
   return merged;
 }
 
@@ -325,7 +327,8 @@ async function tableView(sql: Sql, player: Player, code: string, after = 0) {
   const seats = await seatsFor(sql, table.id);
   if (!seats.some((seat) => seat.player_id === player.id)) throw new HttpError("You are not at this table", 403);
   await sql.query(
-    "update cardtable.table_seats set last_seen = now() where table_id = $1 and player_id = $2",
+    `update cardtable.table_seats set last_seen = now()
+     where table_id = $1 and player_id = $2 and last_seen < now() - interval '2 seconds'`,
     [table.id, player.id],
   );
   table = await refresh(sql, table);

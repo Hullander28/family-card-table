@@ -58,7 +58,7 @@ function force(state: GameState, hands: Card[][], topCard: Card, color = topCard
 
 describe("deck", () => {
   it("builds a standard 108-card deck", () => {
-    const deck = buildDeck();
+    const deck = buildDeck(false);
     assert.equal(deck.length, 108);
     assert.equal(new Set(deck.map((c) => c.id)).size, 108);
     assert.equal(deck.filter((c) => c.rank === "wild").length, 4);
@@ -66,6 +66,17 @@ describe("deck", () => {
     assert.equal(deck.filter((c) => c.color === "red" && c.rank === "0").length, 1);
     assert.equal(deck.filter((c) => c.color === "blue" && c.rank === "7").length, 2);
     assert.equal(deck.filter((c) => c.rank === "draw2").length, 8);
+    assert.equal(deck.filter((c) => c.rank === "discardAll").length, 0);
+  });
+
+  it("adds one Discard All card per color when the rule is on", () => {
+    const deck = buildDeck(true);
+    assert.equal(deck.length, 112);
+    assert.equal(deck.filter((c) => c.rank === "discardAll").length, 4);
+    for (const color of ["red", "yellow", "green", "blue"] as const) {
+      assert.equal(deck.filter((c) => c.rank === "discardAll" && c.color === color).length, 1);
+    }
+    assert.equal(DEFAULT_RULES.discardAll, true);
   });
 
   it("deals seven cards to each player", () => {
@@ -76,7 +87,7 @@ describe("deck", () => {
     for (const p of state.players) for (const c of p.hand) seen.add(c.id);
     for (const c of state.drawPile) seen.add(c.id);
     for (const c of state.discard) seen.add(c.id);
-    assert.equal(seen.size, 108);
+    assert.equal(seen.size, buildDeck(true).length);
   });
 });
 
@@ -528,6 +539,100 @@ describe("last card, timers, and hidden hands", () => {
   });
 });
 
+describe("discard all", () => {
+  it("plays on the active color or on another Discard All, and scores 20", () => {
+    const state = force(createMatch(seats, rules(), 1, 1), [
+      [card("da", "red", "discardAll"), card("keep", "blue", "2")],
+      [card("z", "green", "4")],
+    ], card("t", "blue", "discardAll"), "blue");
+    const view = viewFor(state, "a");
+    assert.equal(view.playableIds.includes("da"), true);
+    applyAction(state, "a", { type: "play", cardIds: ["da"] }, 2);
+    assert.equal(state.currentColor, "red");
+    assert.equal(state.turnIndex, 1);
+    assert.equal(handPoints([card("da", "red", "discardAll")]), 20);
+
+    const blocked = force(createMatch(seats, rules(), 1, 1), [
+      [card("da", "red", "discardAll"), card("keep", "blue", "2")],
+      [card("z", "green", "4")],
+    ], card("t", "blue", "5"), "blue");
+    assert.equal(viewFor(blocked, "a").playableIds.includes("da"), false);
+  });
+
+  it("discards every other card of that color and then passes the turn", () => {
+    const state = force(createMatch(seats, rules(), 1, 1), [
+      [card("da", "red", "discardAll"), card("r1", "red", "3"), card("r2", "red", "skip"), card("b1", "blue", "8"), card("w", "wild", "wild")],
+      [card("z", "green", "4")],
+    ], card("t", "red", "9"));
+    applyAction(state, "a", { type: "play", cardIds: ["da"] }, 2);
+    assert.deepEqual(state.players[0].hand.map((c) => c.id).sort(), ["b1", "w"]);
+    assert.equal(state.discard.at(-1)?.id, "r2");
+    assert.equal(state.lastDump?.cards.length, 2);
+    assert.equal(state.turnIndex, 1);
+    assert.equal(state.phase, "play");
+    assert.equal(state.direction, 1);
+  });
+
+  it("applies the last-card call, wins on an empty hand, and counts leftover points", () => {
+    const uno = force(createMatch(seats, rules(), 1, 1), [
+      [card("da", "green", "discardAll"), card("g1", "green", "1"), card("left", "yellow", "4")],
+      [card("z", "blue", "4")],
+    ], card("t", "green", "7"));
+    applyAction(uno, "a", { type: "play", cardIds: ["da"] }, 2);
+    assert.equal(uno.players[0].hand.length, 1);
+    assert.equal(uno.unoVulnerableId, "a");
+
+    const win = force(createMatch(seats, rules(), 1, 1), [
+      [card("da", "yellow", "discardAll"), card("y1", "yellow", "9")],
+      [card("z", "blue", "4"), card("left", "red", "discardAll")],
+    ], card("t", "yellow", "2"));
+    applyAction(win, "a", { type: "play", cardIds: ["da"] }, 2);
+    assert.equal(win.phase, "ended");
+    assert.equal(win.winnerId, "a");
+    assert.equal(handPoints(win.players[1].hand), 24);
+  });
+
+  it("treats a drawn Discard All as playable and requires that play", () => {
+    const state = force(createMatch(seats, rules({ mustPlayDrawn: true }), 1, 1), [
+      [card("x", "blue", "3")],
+      [card("z", "green", "4")],
+    ], card("t", "red", "9"));
+    state.drawPile = [card("drawn", "red", "discardAll")];
+    applyAction(state, "a", { type: "draw" }, 2);
+    assert.equal(state.phase, "drawn");
+    assert.equal(state.drawnCardId, "drawn");
+    assert.throws(() => applyAction(state, "a", { type: "pass" }, 3), /Play the card/);
+    applyAction(state, "a", { type: "play", cardIds: ["drawn"] }, 4);
+    assert.equal(state.players[0].hand.some((c) => c.color === "red"), false);
+    assert.equal(state.turnIndex, 1);
+  });
+
+  it("plays identical Discard All cards together and stays out of a draw stack", () => {
+    const together = force(createMatch(seats, rules({ identical: true }), 1, 1), [
+      [card("da1", "blue", "discardAll"), card("da2", "blue", "discardAll"), card("b1", "blue", "6"), card("r1", "red", "1")],
+      [card("z", "green", "4")],
+    ], card("t", "blue", "3"));
+    applyAction(together, "a", { type: "play", cardIds: ["da1", "da2"] }, 2);
+    assert.deepEqual(together.players[0].hand.map((c) => c.id), ["r1"]);
+
+    const stacked = force(createMatch(seats, rules({ stackDraw: true }), 1, 1), [
+      [card("da", "red", "discardAll"), card("d2", "red", "draw2")],
+      [card("z", "green", "4")],
+    ], card("t", "red", "draw2"));
+    stacked.pendingDraw = 2;
+    stacked.pendingKind = "draw2";
+    assert.equal(viewFor(stacked, "a").playableIds.includes("da"), false);
+    assert.equal(viewFor(stacked, "a").playableIds.includes("d2"), true);
+  });
+
+  it("leaves Discard All cards out of the deck when the rule is off", () => {
+    const state = createMatch(seats, rules({ discardAll: false }), 1, 7);
+    const cards = [...state.players.flatMap((p) => p.hand), ...state.drawPile, ...state.discard];
+    assert.equal(cards.length, 108);
+    assert.equal(cards.some((c) => c.rank === "discardAll"), false);
+  });
+});
+
 describe("full matches", () => {
   function playOut(count: number, seed: number) {
     const table = Array.from({ length: count }, (_, i) => ({ id: `p${i}`, name: `P${i}` }));
@@ -566,7 +671,7 @@ describe("full matches", () => {
       }
       for (const c of state.drawPile) ids.add(c.id);
       for (const c of state.discard) ids.add(c.id);
-      assert.equal(ids.size, 108);
+      assert.equal(ids.size, 112);
     }
     assert.equal(state.phase, "ended");
     assert.ok(state.winnerId);

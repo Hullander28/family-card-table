@@ -90,10 +90,10 @@ svg { display: block; }
 .count.on { background: linear-gradient(#fff16a, #ffc915); color: #49350a; border-color: #fff5a6; }
 .turnbar { position: absolute; left: 20px; right: 20px; top: 114px; height: 32px; display: flex; align-items: center; gap: 8px; z-index: 4; font-size: 13px; }
 .turnbar .count { width: 46px; }
-.rulegrid { position: absolute; left: 16px; top: 150px; width: 812px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
+.rulegrid { position: absolute; left: 16px; top: 148px; width: 812px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
 .rulegrid > div { min-width: 0; }
-.rule { display: flex; align-items: center; justify-content: flex-start; gap: 7px; width: 100%; min-width: 0; height: 38px; margin-bottom: 4px; padding: 3px 8px; border-radius: 10px; background: linear-gradient(#4c9cda, #327dca); border: 1.5px solid #245b9e; text-align: left; }
-.ruleicon { width: 28px; height: 28px; border-radius: 8px; display: flex; align-items: center; justify-content: center; background: #245fa9; flex: none; font-family: "Lilita One", sans-serif; font-size: 14px; color: #fff36e; }
+.rule { display: flex; align-items: center; justify-content: flex-start; gap: 7px; width: 100%; min-width: 0; height: 34px; margin-bottom: 2px; padding: 2px 8px; border-radius: 10px; background: linear-gradient(#4c9cda, #327dca); border: 1.5px solid #245b9e; text-align: left; }
+.ruleicon { width: 24px; height: 24px; border-radius: 8px; display: flex; align-items: center; justify-content: center; background: #245fa9; flex: none; font-family: "Lilita One", sans-serif; font-size: 13px; color: #fff36e; }
 .ruletext { flex: 1; min-width: 0; text-align: left; }
 .ruletext strong { display: block; font-size: 12.5px; line-height: 1.1; text-align: left; }
 .ruletext small { display: block; font-size: 10px; line-height: 1.1; margin-top: 2px; color: #f0f8ff; font-weight: 700; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -102,7 +102,7 @@ svg { display: block; }
 .switch.on { background: linear-gradient(#a4ef51, #4fc523); border-color: #286e17; }
 .switch.on:after { left: 18px; }
 .state { width: 22px; font-size: 10px; font-weight: 1000; text-align: right; }
-.rulefoot { position: absolute; left: 22px; right: 22px; top: 337px; height: 39px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.rulefoot { position: absolute; left: 22px; right: 22px; top: 338px; height: 39px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .themes { display: flex; gap: 5px; }
 .themechip { height: 28px; padding: 0 8px; border-radius: 8px; background: #1d3316cc; border: 1px solid #ffffff40; font-size: 11px; }
 .themechip.on { background: #ffe14a; color: #3a2a08; }
@@ -148,7 +148,8 @@ svg { display: block; }
 .card svg { width: 100%; height: 100%; overflow: visible; }
 .hand { position: absolute; inset: 0; z-index: 18; pointer-events: none; overflow: hidden; }
 .hand.scroll { overflow-x: auto; overflow-y: hidden; pointer-events: auto; }
-.hand .card { position: absolute; touch-action: none; pointer-events: auto; cursor: pointer; will-change: transform, opacity; }
+.hand .card { position: absolute; touch-action: none; pointer-events: auto; cursor: pointer; }
+.hand .card.dragging { will-change: transform; z-index: 60; }
 .hand .card.playable { filter: drop-shadow(0 0 2px #fff) drop-shadow(0 0 5px #ffdf5b) drop-shadow(0 0 9px #ffb800); }
 .hand .card.drawn { filter: drop-shadow(0 0 3px #fff) drop-shadow(0 0 8px #ffe14a) drop-shadow(0 0 14px #ffb800); }
 .drawnhint { position: absolute; left: 50%; top: 228px; transform: translateX(-50%); z-index: 19; background: #10240ce6; color: #ffe14a; padding: 3px 10px; border-radius: 10px; font-size: 12px; pointer-events: none; }
@@ -277,9 +278,21 @@ svg { display: block; }
 .audiorow { display: flex; align-items: center; gap: 10px; margin: 8px 0; }
 .audiorow input { flex: 1; }
 .themechip { font-size: 10px; padding: 0 6px; }
+.timer.urgent span, .timer em.urgent { color: #ff4d4d; animation: pulseclock .7s ease-in-out infinite; }
+.matchalert { position: absolute; left: 50%; top: 46px; transform: translateX(-50%); z-index: 36; padding: 6px 14px; border-radius: 12px; background: #7a1010ee; border: 2px solid #ffb4b4; color: #fff; font: 400 22px/1 "Lilita One", sans-serif; box-shadow: 0 0 16px #ff3b3b; pointer-events: none; }
+.deckarrow { position: absolute; width: 54px; height: 40px; z-index: 16; pointer-events: none; overflow: visible; animation: bob .85s ease-in-out infinite; filter: drop-shadow(0 0 8px #ffe14a) drop-shadow(0 3px 0 #8a5200); }
+.discard.dumpglow { filter: drop-shadow(0 0 16px #ffe14a) drop-shadow(0 0 28px #ffb000); }
+.discard.flash { filter: drop-shadow(0 0 18px #fff) drop-shadow(0 0 30px #ffe14a); }
+.discard.bump { animation: pilebump .28s ease; }
+.spark { position: absolute; width: 22px; height: 22px; margin: -11px 0 0 -11px; z-index: 40; pointer-events: none; background: #fff4b0; box-shadow: 0 0 10px #ffe27a, 0 0 2px #fff; clip-path: polygon(50% 0, 62% 38%, 100% 50%, 62% 62%, 50% 100%, 38% 62%, 0 50%, 38% 38%); animation: spark .56s ease-out forwards; }
+@keyframes bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(7px); } }
+@keyframes pulseclock { 0%, 100% { opacity: 1; } 50% { opacity: .45; } }
+@keyframes pilebump { 0% { transform: translateY(0) scale(1); } 40% { transform: translateY(3px) scale(1.04); } 100% { transform: translateY(0) scale(1); } }
+@keyframes spark { 0% { transform: translate(0, 0) scale(.7); opacity: 1; } 55% { transform: translate(calc(var(--dx) * .7), calc(var(--dy) * .7)) scale(1.15); opacity: 1; } 100% { transform: translate(var(--dx), var(--dy)) scale(.8); opacity: 0; } }
+.stage.portrait .matchalert { top: 52px; font-size: 20px; }
 @media (prefers-reduced-motion: reduce) {
   .countdown, .pilepop, .unobubble, .arrows.swoosh .arrowsvg, .discard.flipin .disc { animation-duration: .08s; }
 }
 
 .dialog .colors.menuthemes { flex-wrap: wrap; }
-.dialog .menuthemes .btn { min-height: 38px; }
+.dialog .menuthemes .btn, .dialog .colors .btn { min-height: 38px; height: 38px; }

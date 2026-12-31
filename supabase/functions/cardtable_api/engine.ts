@@ -1,7 +1,7 @@
 export type Color = "red" | "yellow" | "green" | "blue";
 export type Rank =
   | "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9"
-  | "skip" | "reverse" | "draw2" | "wild" | "wild4";
+  | "skip" | "reverse" | "draw2" | "discardAll" | "wild" | "wild4";
 
 export type Card = {
   id: string;
@@ -22,6 +22,7 @@ export type Rules = {
   zeroSeven: boolean;
   sameNumber: boolean;
   mustPlayDrawn: boolean;
+  discardAll: boolean;
 };
 
 export const TURN_CHOICES: TurnSeconds[] = [0, 5, 10, 15, 30];
@@ -37,12 +38,13 @@ export const DEFAULT_RULES: Rules = {
   zeroSeven: false,
   sameNumber: false,
   mustPlayDrawn: true,
+  discardAll: true,
 };
 
 const COLOR_ORDER: Record<Color | "wild", number> = { red: 0, yellow: 1, green: 2, blue: 3, wild: 4 };
 const RANK_ORDER: Record<Rank, number> = {
   "0": 0, "1": 1, "2": 2, "3": 3, "4": 4, "5": 5, "6": 6, "7": 7, "8": 8, "9": 9,
-  skip: 10, reverse: 11, draw2: 12, wild: 13, wild4: 14,
+  skip: 10, reverse: 11, draw2: 12, discardAll: 13, wild: 14, wild4: 15,
 };
 
 export function sortHand(hand: Card[]): Card[] {
@@ -93,6 +95,7 @@ export type GameState = {
   rng: number;
   seq: number;
   lastEvent: string;
+  lastDump: { playerId: string; color: Color; lead: Card; cards: Card[] } | null;
 };
 
 export type Action =
@@ -115,11 +118,11 @@ export function handPoints(hand: Card[]): number {
 
 export function cardPoints(card: Card): number {
   if (card.rank === "wild" || card.rank === "wild4") return 50;
-  if (card.rank === "skip" || card.rank === "reverse" || card.rank === "draw2") return 20;
+  if (card.rank === "skip" || card.rank === "reverse" || card.rank === "draw2" || card.rank === "discardAll") return 20;
   return Number(card.rank);
 }
 
-export function buildDeck(): Card[] {
+export function buildDeck(discardAll = true): Card[] {
   const cards: Card[] = [];
   let n = 0;
   const add = (color: Color | "wild", rank: Rank) => {
@@ -135,6 +138,7 @@ export function buildDeck(): Card[] {
       add(color, rank);
       add(color, rank);
     }
+    if (discardAll) add(color, "discardAll");
   }
   for (let i = 0; i < 4; i++) {
     add("wild", "wild");
@@ -338,8 +342,9 @@ export function createMatch(
     rng: seed || 1,
     seq: 1,
     lastEvent: "Match started",
+    lastDump: null,
   };
-  state.drawPile = shuffle(buildDeck(), state);
+  state.drawPile = shuffle(buildDeck(rules.discardAll !== false), state);
   for (let i = 0; i < 7; i++) {
     for (const player of state.players) {
       const card = state.drawPile.pop();
@@ -469,6 +474,15 @@ function playCards(state: GameState, player: PlayerState, cards: Card[], now: nu
     player.hand = player.hand.filter((c) => c.id !== card.id);
     state.discard.push(card);
   }
+  const dumpLead = [...cards].reverse().find((card) => card.rank === "discardAll" && card.color !== "wild");
+  if (dumpLead && dumpLead.color !== "wild" && state.rules.discardAll !== false) {
+    const dumped = player.hand.filter((card) => card.color === dumpLead.color);
+    player.hand = player.hand.filter((card) => card.color !== dumpLead.color);
+    state.discard.push(...dumped);
+    state.lastDump = { playerId: player.id, color: dumpLead.color, lead: dumpLead, cards: dumped };
+  } else {
+    state.lastDump = null;
+  }
   if (jump) {
     state.turnIndex = playerIndex(state, player.id);
     state.pendingDraw = 0;
@@ -476,12 +490,14 @@ function playCards(state: GameState, player: PlayerState, cards: Card[], now: nu
     state.challenge = null;
   }
   afterPlayEffects(state, player, cards, now);
+  if (state.lastDump && state.phase !== "ended") state.lastEvent = `${player.name} discarded ${state.lastDump.color}`;
 }
 
 export function applyAction(state: GameState, playerId: string, action: Action, now: number, fromTick = false): GameState {
   if (!fromTick) tick(state, now);
   if (state.readyAt && now < state.readyAt) throw new Error("Match is starting");
   if (state.phase === "ended") throw new Error("Match is over");
+  state.lastDump = null;
   const player = state.players.find((p) => p.id === playerId);
   if (!player) throw new Error("Not at this table");
 
@@ -795,6 +811,7 @@ export type PlayerView = {
   winnerIds: string[];
   endReason: "empty" | "timer" | null;
   lastEvent: string;
+  lastDump: { playerId: string; color: Color; lead: Card; cards: Card[] } | null;
   seq: number;
   scores: { id: string; name: string; points: number; cards: number; hand: Card[] }[] | null;
 };
@@ -851,6 +868,7 @@ export function viewFor(state: GameState, viewerId: string): PlayerView {
     winnerIds: state.winnerIds,
     endReason: state.endReason,
     lastEvent: state.lastEvent,
+    lastDump: state.lastDump ?? null,
     seq: state.seq,
     scores:
       state.phase === "ended"

@@ -171,6 +171,8 @@ describe("cardtable api", () => {
     assert.equal(joined.status, 200, joined.text);
     const started = await call("table.action", { code, action: "start" }, owner);
     assert.equal(started.status, 200, started.text);
+    assert.equal(started.data.rules.discardAll, true);
+    assert.equal(started.data.game.lastDump, null);
     await new Promise((resolve) => setTimeout(resolve, 3000));
     assert.equal(started.text.includes("game_state"), false);
     assert.ok(started.data.game?.hand?.length > 0);
@@ -185,6 +187,8 @@ describe("cardtable api", () => {
 
     const raw = await db.query("select game_state from cardtable.tables where code = $1", [code]);
     const state = raw.rows[0].game_state;
+    const dealt = [...state.players.flatMap((person: { hand: { rank: string }[] }) => person.hand), ...state.drawPile, ...state.discard];
+    assert.equal(dealt.filter((card: { rank: string }) => card.rank === "discardAll").length, 4);
     const ownerId = state.players[0].id;
     const guestId = state.players[1].id;
     const ownerView = await call("table.get", { code }, owner);

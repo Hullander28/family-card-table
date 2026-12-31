@@ -2,10 +2,9 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerE
 import { api, writeSession } from "./api";
 import { backSvg, cardSvg } from "./cards";
 import { asset, pageUrl } from "./config";
-import { DEFAULT_RULES, TURN_CHOICES, sortHand, type Card, type Color, type PlayerView, type Rules } from "./engine";
+import { DEFAULT_RULES, TURN_CHOICES, cardPoints, sortHand, type Card, type Color, type PlayerView, type Rules } from "./engine";
 import { CallButtonArt, ChatIcon, DeckStack, DirectionArrows, GearIcon, MenuIcon, TimerIcon } from "./tableArt";
-import { audioSettings, playSfx, setMusicOn, setMusicVol, setSfxOn, setSfxVol, syncAudioVisibility, unlockAudio } from "./audio";
-import { cardPoints } from "./engine";
+import { audioSettings, loadAudio, playSfx, setMusicOn, setMusicVol, setSfxOn, setSfxVol, syncAudioVisibility, unlockAudio } from "./audioGate";
 
 type Player = { id: string; username: string; email: string | null; display_name: string; is_owner: boolean; avatar_color: string };
 type Seat = { id: string; name: string; color: string; seat: number; connected: boolean };
@@ -41,6 +40,7 @@ const RULE_ROWS: { key: keyof Rules; icon: string; title: string; detail: string
   { key: "zeroSeven", icon: "0/7", title: "0 and 7 swap hands", detail: "0 passes every hand along; 7 swaps two hands" },
   { key: "sameNumber", icon: "#", title: "Pair same numbers, different colors", detail: "Play the same number together in different colors" },
   { key: "mustPlayDrawn", icon: "1", title: "Must play a drawn card", detail: "A playable draw stays highlighted until it is played" },
+  { key: "discardAll", icon: "↓", title: "Discard All cards", detail: "Play one to dump every other card of that color" },
 ];
 
 type Flight = {
@@ -55,6 +55,10 @@ type Flight = {
   duration: number;
   arcX?: number;
   arcY?: number;
+  slam?: boolean;
+  faceAtEnd?: boolean;
+  lift?: boolean;
+  order?: number;
 };
 
 function motionMs(base: number) {
@@ -66,15 +70,35 @@ function FlightCard({ flight }: { flight: Flight }) {
   useEffect(() => {
     const node = ref.current;
     if (!node) return;
-    const animation = node.animate(
-      [
-        { transform: "translate(0px, 0px) rotate(0deg) scale(0.84)", opacity: 0.15 },
-        { transform: `translate(${flight.dx * 0.42 + (flight.arcX ?? -36)}px, ${flight.dy * 0.38 + (flight.arcY ?? -48)}px) rotate(${flight.rot * 0.55}deg) scale(1.05)`, opacity: 1, offset: 0.52 },
-        { transform: `translate(${flight.dx}px, ${flight.dy}px) rotate(${flight.rot}deg) scale(1)`, opacity: 1 },
-      ],
-      { duration: flight.duration, delay: flight.delay, easing: "cubic-bezier(.16,.84,.22,1)", fill: "forwards" },
-    );
-    return () => animation.cancel();
+    node.style.willChange = "transform, opacity";
+    const order = flight.order ?? 0;
+    const flyAt = Math.min(0.58, 0.3 + order * 0.08);
+    const frames = flight.lift
+      ? [
+          { transform: "translate(0px, 0px) rotate(0deg) scale(1)", opacity: 1, offset: 0 },
+          { transform: "translate(0px, -28px) rotate(0deg) scale(1.06)", opacity: 1, offset: 0.16 },
+          { transform: "translate(0px, -28px) rotate(0deg) scale(1.06)", opacity: 1, offset: flyAt },
+          { transform: `translate(${flight.dx * 0.5}px, ${flight.dy * 0.38 - 34}px) rotate(${flight.rot * 0.55}deg) scale(1.1)`, opacity: 1, offset: Math.min(0.84, flyAt + 0.32) },
+          { transform: `translate(${flight.dx}px, ${flight.dy}px) rotate(${flight.rot}deg) scale(0.92)`, opacity: 1, offset: 0.94 },
+          { transform: `translate(${flight.dx}px, ${flight.dy}px) rotate(${flight.rot}deg) scale(1)`, opacity: 1, offset: 1 },
+        ]
+      : flight.slam
+        ? [
+            { transform: "translate(0px, 0px) rotate(0deg) scale(1.08)", opacity: 1 },
+            { transform: `translate(${flight.dx * 0.55}px, ${flight.dy * 0.42 - 28}px) rotate(${flight.rot * 0.7}deg) scale(1.12)`, opacity: 1, offset: 0.62 },
+            { transform: `translate(${flight.dx}px, ${flight.dy}px) rotate(${flight.rot}deg) scale(0.92)`, opacity: 1, offset: 0.86 },
+            { transform: `translate(${flight.dx}px, ${flight.dy}px) rotate(${flight.rot}deg) scale(1)`, opacity: 1 },
+          ]
+        : [
+            { transform: "translate(0px, 0px) rotate(0deg) scale(0.84)", opacity: flight.faceAtEnd ? 0.2 : 0.15 },
+            { transform: `translate(${flight.dx * 0.42 + (flight.arcX ?? -36)}px, ${flight.dy * 0.38 + (flight.arcY ?? -48)}px) rotate(${flight.rot * 0.55}deg) scale(1.05)`, opacity: 1, offset: 0.52 },
+            { transform: `translate(${flight.dx}px, ${flight.dy}px) rotate(${flight.rot}deg) scale(1)`, opacity: 1 },
+          ];
+    const animation = node.animate(frames, { duration: flight.duration, delay: flight.delay, easing: flight.slam || flight.lift ? "cubic-bezier(.2,.7,.2,1)" : "cubic-bezier(.16,.84,.22,1)", fill: "forwards" });
+    return () => {
+      animation.cancel();
+      node.style.willChange = "auto";
+    };
   }, [flight]);
   return <div ref={ref} className="flight" style={{ left: flight.x, top: flight.y }} dangerouslySetInnerHTML={{ __html: flight.html }} />;
 }
@@ -142,7 +166,7 @@ function handLayout(count: number, portrait = false) {
   const curve = count > 14 ? 2.1 : count > 9 ? 1.6 : 1.15;
   const edge = Math.max(0, (count - 1) / 2);
   const drop = edge * edge * curve * 0.16;
-  const baseTop = stageH - cardH - (portrait ? 128 : 10) - drop;
+  const baseTop = stageH - cardH - (portrait ? 128 : 22) - drop;
   return { cardW, cardH, spread, handLeft, handWidth, curve, baseTop };
 }
 
@@ -209,10 +233,20 @@ export function GameApp() {
   const [unoBubble, setUnoBubble] = useState("");
   const [arrowSpin, setArrowSpin] = useState(false);
   const [flipStarter, setFlipStarter] = useState(false);
+  const [pileGlow, setPileGlow] = useState(false);
+  const [pileFlash, setPileFlash] = useState(false);
+  const [pileBump, setPileBump] = useState(false);
+  const [sparks, setSparks] = useState<{ id: number; x: number; y: number; dx: number; dy: number }[]>([]);
+  const [dragShift, setDragShift] = useState<{ id: string; dx: number; dy: number } | null>(null);
+  const [deckHint, setDeckHint] = useState(false);
+  const [matchAlert, setMatchAlert] = useState(false);
+  const alertedMatch = useRef("");
+  const tickedSecond = useRef(-1);
+  const idleAt = useRef(Date.now());
   const [introTick, setIntroTick] = useState(0);
   const seenEvents = useRef(0);
   const endedSfx = useRef("");
-  const drag = useRef<{ id: string; x: number; y: number } | null>(null);
+  const drag = useRef<{ id: string; x: number; y: number; moved: boolean } | null>(null);
   const prevGame = useRef<PlayerView | null>(null);
   const dealtKey = useRef("");
   const flightGen = useRef(0);
@@ -242,12 +276,20 @@ export function GameApp() {
       document.documentElement.style.setProperty("--app-height", `${height}px`);
     };
     fit();
-    window.addEventListener("resize", fit);
-    window.visualViewport?.addEventListener("resize", fit);
-    window.visualViewport?.addEventListener("scroll", fit);
+    let frame = 0;
+    const scheduleFit = () => {
+      if (frame) return;
+      frame = window.requestAnimationFrame(() => {
+        frame = 0;
+        fit();
+      });
+    };
+    window.addEventListener("resize", scheduleFit);
+    window.visualViewport?.addEventListener("resize", scheduleFit);
+    window.visualViewport?.addEventListener("scroll", scheduleFit);
     const clock = window.setInterval(() => setNow(Date.now()), 250);
     setAudio(audioSettings());
-    const unlock = () => unlockAudio();
+    const unlock = () => { void loadAudio().then(() => { unlockAudio(); setAudio(audioSettings()); }); };
     window.addEventListener("pointerdown", unlock, { once: true });
     const onVis = () => syncAudioVisibility();
     document.addEventListener("visibilitychange", onVis);
@@ -270,9 +312,10 @@ export function GameApp() {
     return () => {
       window.removeEventListener("pointerdown", unlock);
       document.removeEventListener("visibilitychange", onVis);
-      window.removeEventListener("resize", fit);
-      window.visualViewport?.removeEventListener("resize", fit);
-      window.visualViewport?.removeEventListener("scroll", fit);
+      window.removeEventListener("resize", scheduleFit);
+      window.visualViewport?.removeEventListener("resize", scheduleFit);
+      window.visualViewport?.removeEventListener("scroll", scheduleFit);
+      if (frame) window.cancelAnimationFrame(frame);
       window.clearInterval(clock);
     };
   }, []);
@@ -298,8 +341,8 @@ export function GameApp() {
           const data: TableView = await api("table.get", { code });
           if (gate.stop) return;
           setTable((cur) => {
-            if (cur && cur.code === data.code && cur.version === data.version && cur.events.at(-1)?.id === data.events.at(-1)?.id) {
-              return { ...cur, seats: data.seats, rematchVotes: data.rematchVotes, status: data.status };
+            if (cur && cur.code === data.code && cur.version === data.version && cur.events.at(-1)?.id === data.events.at(-1)?.id && cur.status === data.status && cur.seats.map((seat) => `${seat.id}:${seat.connected}`).join() === data.seats.map((seat) => `${seat.id}:${seat.connected}`).join() && cur.rematchVotes.join() === data.rematchVotes.join()) {
+              return cur;
             }
             return data;
           });
@@ -342,8 +385,28 @@ export function GameApp() {
 
   const game = table?.game ?? null;
   const myTurn = !!game && game.turnPlayerId === player?.id;
+  useEffect(() => {
+    setDeckHint(false);
+    idleAt.current = Date.now();
+    if (!game || !player || game.turnPlayerId !== player.id || game.phase === "ended") return;
+    if (game.readyAt && game.readyAt > Date.now()) return;
+    const mustDraw = game.phase === "play" && game.playableIds.length === 0;
+    if (mustDraw) {
+      setDeckHint(true);
+      return;
+    }
+    const id = window.setInterval(() => {
+      setDeckHint(Date.now() - idleAt.current >= 2500);
+    }, 200);
+    return () => window.clearInterval(id);
+  }, [game?.seq, game?.turnPlayerId, game?.phase, game?.playableIds.length, game?.readyAt, player?.id]);
   const shownTheme = screen === "table" ? theme : "classic";
-  const background = shownTheme === "midnight" ? asset("themes/midnight-casino.jpg") : shownTheme === "sunset" ? asset("themes/sunset-beach.jpg") : shownTheme === "wood" ? asset("themes/wood-table.svg") : asset("themes/classic-green.svg");
+  const wide = view.width >= 700;
+  const background = shownTheme === "midnight"
+    ? asset(`themes/midnight-casino-${wide ? 844 : 430}.webp`)
+    : shownTheme === "sunset"
+      ? asset(`themes/sunset-beach-${wide ? 844 : 430}.webp`)
+      : shownTheme === "wood" ? asset("themes/wood-table.svg") : asset("themes/classic-green.svg");
 
   useEffect(() => {
     if (table?.theme) setTheme(table.theme);
@@ -375,7 +438,7 @@ export function GameApp() {
     if (table.status !== "playing") dealtKey.current = "";
     const before = prevGame.current;
     prevGame.current = game;
-    const duration = motionMs(280);
+    const duration = motionMs(380);
     const intro = Boolean(game.readyAt && game.readyAt > Date.now());
     const sorted = sortHand(game.hand);
     const portrait = window.innerHeight > window.innerWidth;
@@ -424,8 +487,63 @@ export function GameApp() {
       const beforeIds = new Set(before.hand.map((card) => card.id));
       const gained = sorted.filter((card) => !beforeIds.has(card.id));
       const lost = before.hand.filter((card) => !game.hand.some((item) => item.id === card.id));
-      if (lost.length) {
-        const played = lost[lost.length - 1];
+      const dump = game.lastDump && game.lastDump.cards ? game.lastDump : null;
+      if (dump && (lost.length || before.players.find((person) => person.id === dump.playerId)?.cardCount !== game.players.find((person) => person.id === dump.playerId)?.cardCount)) {
+        const mine = dump.playerId === player.id;
+        const old = sortHand(before.hand);
+        const oldLayout = handLayout(old.length, portrait);
+        const lead = dump.lead;
+        const seatIndex = Math.max(0, opponents.findIndex((seat) => seat.id === dump.playerId));
+        const seat = seatSpot(Math.max(1, opponents.length), seatIndex, portrait);
+        const origin = mine && lead
+          ? handSpot(oldLayout, Math.max(0, old.findIndex((card) => card.id === lead.id)), old.length)
+          : { x: seat.left, y: seat.top, rot: 0 };
+        hideTop = true;
+        if (lead || !mine) {
+          next.push({
+            key: `dump-lead-${game.seq}`,
+            html: cardSvg(lead),
+            x: origin.x,
+            y: origin.y,
+            dx: board.discardX - origin.x,
+            dy: board.discardY - origin.y,
+            rot: 14,
+            delay: 0,
+            duration: motionMs(420),
+            slam: true,
+          });
+        }
+        dump.cards.forEach((card, order) => {
+          const from = mine
+            ? handSpot(oldLayout, Math.max(0, old.findIndex((item) => item.id === card.id)), old.length)
+            : { x: seat.left + order * 6, y: seat.top, rot: 0 };
+          next.push({
+            key: `dump-${game.seq}-${card.id}`,
+            html: cardSvg(card),
+            x: from.x,
+            y: from.y,
+            dx: board.discardX - from.x + (order - (dump.cards.length - 1) / 2) * 10,
+            dy: board.discardY - from.y,
+            rot: (order - (dump.cards.length - 1) / 2) * 12,
+            delay: motionMs(500),
+            duration: motionMs(980),
+            slam: true,
+            lift: true,
+            order,
+            faceAtEnd: true,
+          });
+        });
+        window.setTimeout(() => {
+          setPileFlash(true);
+          setPileBump(true);
+          window.setTimeout(() => setPileFlash(false), motionMs(260));
+          window.setTimeout(() => setPileBump(false), motionMs(280));
+        }, motionMs(400));
+        window.setTimeout(() => setPileGlow(true), motionMs(420));
+        window.setTimeout(() => setPileGlow(false), motionMs(2100));
+        playSfx("dump");
+      } else if (lost.length) {
+        const played = lost.find((card) => card.id === game.discardTop?.id) ?? lost[lost.length - 1];
         const old = sortHand(before.hand);
         const oldLayout = handLayout(old.length, portrait);
         const index = Math.max(0, old.findIndex((card) => card.id === played.id));
@@ -438,10 +556,12 @@ export function GameApp() {
           y: from.y,
           dx: board.discardX - from.x,
           dy: board.discardY - from.y,
-          rot: 16,
+          rot: 18,
           delay: 0,
           duration,
+          slam: true,
         });
+        window.setTimeout(() => burstAt(board.pileCX, board.pileCY), duration);
       } else if (before.discardTop?.id !== game.discardTop?.id && game.discardTop) {
         const seatIndex = Math.max(0, opponents.findIndex((seat) => seat.id === before.turnPlayerId));
         const spot = seatSpot(Math.max(1, opponents.length), seatIndex, portrait);
@@ -453,10 +573,12 @@ export function GameApp() {
           y: spot.top,
           dx: board.discardX - spot.left,
           dy: board.discardY - spot.top,
-          rot: -12,
+          rot: -16,
           delay: 0,
           duration,
+          slam: true,
         });
+        window.setTimeout(() => burstAt(board.pileCX, board.pileCY), duration);
       }
       drawnIds = gained.map((card) => card.id);
       gained.forEach((card, order) => {
@@ -514,7 +636,8 @@ export function GameApp() {
         setPopup("Reverse");
         window.setTimeout(() => setPopup(""), motionMs(1200));
       }
-      if (lost.length) playSfx("play");
+      if (lost.length && !game.lastDump) playSfx("slam");
+      else if (!lost.length && before.discardTop?.id !== game.discardTop?.id && !game.lastDump) playSfx("slam");
       if (gained.length) playSfx("draw");
       for (const person of game.players) {
         const earlier = before.players.find((item) => item.id === person.id);
@@ -537,7 +660,8 @@ export function GameApp() {
     setFlights(next);
     const gen = flightGen.current + 1;
     flightGen.current = gen;
-    const settle = duration + motionMs(16) * Math.max(0, (deal ? sorted.length : next.length) - 1) + 40;
+    const dumpTail = next.some((flight) => flight.key.startsWith("dump-")) ? motionMs(500) + motionMs(980) : 0;
+    const settle = Math.max(duration, dumpTail) + motionMs(16) * Math.max(0, (deal ? sorted.length : 1) - 1) + 40;
     window.setTimeout(() => {
       if (flightGen.current !== gen) return;
       setFlights([]);
@@ -706,6 +830,17 @@ export function GameApp() {
     }
   }
 
+  function burstAt(x: number, y: number) {
+    const bits = Array.from({ length: 10 }, (_, index) => {
+      const angle = (Math.PI * 2 * index) / 10;
+      return { id: Date.now() + index, x, y, dx: Math.cos(angle) * (42 + (index % 3) * 10), dy: Math.sin(angle) * (34 + (index % 4) * 8) };
+    });
+    setSparks(bits);
+    setPileBump(true);
+    window.setTimeout(() => setSparks([]), motionMs(560));
+    window.setTimeout(() => setPileBump(false), motionMs(280));
+  }
+
   function playCard(card: Card) {
     if (!game) return;
     const jumping = game.rules.jumpIn && game.turnPlayerId !== player?.id && game.playableIds.includes(card.id);
@@ -731,23 +866,44 @@ export function GameApp() {
     tableAction({ action: "play", move: { type: "play", cardIds } });
   }
 
+  function overPile(clientX: number, clientY: number) {
+    const pile = document.querySelector(".discard")?.getBoundingClientRect();
+    if (!pile) return false;
+    const pad = 28;
+    return clientX >= pile.left - pad && clientX <= pile.right + pad && clientY >= pile.top - pad && clientY <= pile.bottom + pad;
+  }
+
   function finishCardGesture(card: Card, clientX: number, clientY: number) {
     const start = drag.current;
     drag.current = null;
     setLift(null);
+    setDragShift(null);
     if (!start || start.id !== card.id) return;
-    const dx = clientX - start.x;
-    const dy = start.y - clientY;
-    const travel = Math.hypot(dx, clientY - start.y);
-    if (travel > 42 && Math.abs(dx) > Math.abs(dy) + 8) return;
-    playCard(card);
+    const travel = Math.hypot(clientX - start.x, clientY - start.y);
+    if (travel <= 14 || overPile(clientX, clientY)) playCard(card);
   }
 
   function onCardPointerDown(card: Card, event: ReactPointerEvent<HTMLDivElement>) {
     event.preventDefault();
     try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* Safari can reject capture */ }
-    drag.current = { id: card.id, x: event.clientX, y: event.clientY };
+    drag.current = { id: card.id, x: event.clientX, y: event.clientY, moved: false };
+    idleAt.current = Date.now();
+    setDeckHint(false);
     setLift(card.id);
+  }
+
+  function onCardPointerMove(card: Card, event: ReactPointerEvent<HTMLDivElement>) {
+    const start = drag.current;
+    if (!start || start.id !== card.id) return;
+    const dx = event.clientX - start.x;
+    const dy = event.clientY - start.y;
+    if (Math.hypot(dx, dy) > 8) start.moved = true;
+    if (start.moved) {
+      const stage = document.querySelector(".stage");
+      const box = stage?.getBoundingClientRect();
+      const scale = stage && box && stage instanceof HTMLElement && stage.offsetWidth ? box.width / stage.offsetWidth : 1;
+      setDragShift({ id: card.id, dx: dx / scale, dy: dy / scale });
+    }
   }
 
   function onCardPointerUp(card: Card, event: ReactPointerEvent<HTMLDivElement>) {
@@ -761,6 +917,25 @@ export function GameApp() {
   const turnLeftSeconds = turnLeft == null ? null : Math.ceil(turnLeft / 1000);
   const turnLimit = game ? (game.rules.turnSeconds || (game.rules.fastTimer ? 5 : 0)) * 1000 : 0;
   const turnProgress = turnLimit && turnLeft != null ? Math.max(0, Math.min(1, turnLeft / turnLimit)) : 0;
+
+  const matchUrgent = matchLeft != null && matchLeft <= 30000 && matchLeft > 0;
+  useEffect(() => {
+    if (!table || !matchUrgent) return;
+    if (alertedMatch.current === table.code) return;
+    alertedMatch.current = table.code;
+    setMatchAlert(true);
+    playSfx("alert");
+    navigator.vibrate?.([90, 40, 90]);
+    const id = window.setTimeout(() => setMatchAlert(false), 3200);
+    return () => window.clearTimeout(id);
+  }, [matchUrgent, table?.code]);
+
+  useEffect(() => {
+    if (!myTurn || turnLeftSeconds == null || turnLeftSeconds > 5 || turnLeftSeconds < 1) return;
+    if (tickedSecond.current === turnLeftSeconds) return;
+    tickedSecond.current = turnLeftSeconds;
+    playSfx("tick");
+  }, [myTurn, turnLeftSeconds]);
 
   useEffect(() => {
     if (!game?.readyAt) return;
@@ -798,8 +973,11 @@ export function GameApp() {
     <>
       <div className="shell" ref={shellRef}>
         <div className="stage-slot" style={{ width: board.w * scale, height: board.h * scale }}>
-        <div className={`stage theme-${shownTheme}${portrait ? " portrait" : ""}`} style={{ transform: `scale(${scale})`, width: board.w, height: board.h }} data-screen={screen}>
-          <img className="bg" src={background} alt="" />
+        <div className={`stage theme-${shownTheme}${portrait ? " portrait" : ""}`} style={{ transform: `scale(${scale})`, width: board.w, height: board.h }} data-screen={screen} onPointerDown={() => { idleAt.current = Date.now(); if (!(game?.phase === "play" && game.playableIds.length === 0 && myTurn)) setDeckHint(false); }}>
+          <picture>
+            {shownTheme === "midnight" || shownTheme === "sunset" ? <source type="image/avif" srcSet={asset(`themes/${shownTheme === "midnight" ? "midnight-casino" : "sunset-beach"}-${wide ? 844 : 430}.avif`)} /> : null}
+            <img className="bg" src={background} alt="" width={board.w} height={board.h} />
+          </picture>
           {(screen === "lobby" || screen === "rules" || screen === "auth") && <div className="dim" />}
 
           {screen === "auth" && (
@@ -935,8 +1113,8 @@ export function GameApp() {
                 ))}
               </div>
               <div className="rulegrid">
-                <div>{RULE_ROWS.slice(0, 4).map((row) => <Rule key={String(row.key)} row={row} on={Boolean(rules[row.key])} onToggle={() => setRules({ ...rules, [row.key]: !rules[row.key] })} />)}</div>
-                <div>{RULE_ROWS.slice(4).map((row) => <Rule key={String(row.key)} row={row} on={Boolean(rules[row.key])} onToggle={() => setRules({ ...rules, [row.key]: !rules[row.key] })} />)}</div>
+                <div>{RULE_ROWS.slice(0, 5).map((row) => <Rule key={String(row.key)} row={row} on={Boolean(rules[row.key])} onToggle={() => setRules({ ...rules, [row.key]: !rules[row.key] })} />)}</div>
+                <div>{RULE_ROWS.slice(5).map((row) => <Rule key={String(row.key)} row={row} on={Boolean(rules[row.key])} onToggle={() => setRules({ ...rules, [row.key]: !rules[row.key] })} />)}</div>
               </div>
               <div className="rulefoot">
                 <div className="themes">
@@ -983,7 +1161,8 @@ export function GameApp() {
 
           {screen === "table" && table && player && game && (
             <>
-              <div className="timer"><TimerIcon /><span data-testid="clock">{clockText || "—"}</span>{turnLeftSeconds != null && matchLeft != null && <em>{turnLeftSeconds}s</em>}</div>
+              <div className={`timer ${matchLeft != null && matchLeft <= 30000 ? "urgent" : ""}`}><TimerIcon /><span data-testid="clock">{clockText || "—"}</span>{turnLeftSeconds != null && matchLeft != null && <em className={myTurn && turnLeftSeconds <= 5 ? "urgent" : ""}>{turnLeftSeconds}s</em>}</div>
+              {matchAlert && <div className="matchalert" data-testid="match-alert">30 seconds left!</div>}
               <button className="settings" onClick={() => setMenu((v) => !v)} aria-label="Settings"><GearIcon /></button>
               {opponents.map((seat, index) => {
                 const spot = seatSpot(opponents.length, index, portrait);
@@ -1025,7 +1204,13 @@ export function GameApp() {
               </button>
               <div className={`arrows ${arrowSpin ? "swoosh" : ""}`}><DirectionArrows direction={game.direction} aim={aim} width={board.w} height={board.h} cx={board.pileCX} cy={board.pileCY} /></div>
               <div className="colorglo" style={{ left: board.pileCX - (portrait ? 110 : 92), top: board.pileCY - (portrait ? 110 : 92), width: portrait ? 220 : 184, height: portrait ? 220 : 184, background: `radial-gradient(circle, ${COLOR_HEX[game.currentColor] ?? "#f5c400"}aa 0%, transparent 70%)` }} />
-              <div className={`discard ${flipStarter ? "flipin" : ""} ${counting ? "waiting" : ""}`} style={{ left: board.pileLeft, top: board.pileTop, width: portrait ? 136 : 112, height: portrait ? 136 : 112 }}>
+              {deckHint && myTurn && !counting && (
+                <svg className="deckarrow" data-testid="deck-arrow" style={{ left: portrait ? 24 : 226, top: portrait ? 188 : 12 }} viewBox="0 0 64 48" aria-hidden>
+                  <path d="M10 12 L32 34 L54 12" fill="none" stroke="#8a5200" strokeWidth="12" strokeLinecap="round" strokeLinejoin="round" />
+                  <path d="M10 6 L32 28 L54 6" fill="none" stroke="#ffe14a" strokeWidth="12" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+              )}
+              <div className={`discard ${flipStarter ? "flipin" : ""} ${counting ? "waiting" : ""} ${pileGlow ? "dumpglow" : ""} ${pileFlash ? "flash" : ""} ${pileBump ? "bump" : ""}`} style={{ left: board.pileLeft, top: board.pileTop, width: portrait ? 136 : 112, height: portrait ? 136 : 112 }}>
                 {Array.from({ length: Math.min(Math.max(game.discardCount - 1, 0), 4) }, (_, index) => {
                   const spin = hashSpin(game.discardTop.id, index + 3);
                   const rot = (spin % 36) - 18;
@@ -1037,7 +1222,7 @@ export function GameApp() {
               </div>
               {counting && <div className="countdown" data-testid="countdown">{countLabel}</div>}
               {popup && game.phase !== "chooseColor" && game.phase !== "challenge" && <div className="pilepop">{popup}</div>}
-              {game.lastEvent && !counting && !popup && game.phase !== "chooseColor" && game.phase !== "challenge" && game.phase !== "ended" && <div className="toast">{game.lastEvent}</div>}
+              {game.lastEvent && !counting && !popup && !pileGlow && !hideDiscard && game.phase !== "chooseColor" && game.phase !== "challenge" && game.phase !== "ended" && <div className="toast">{game.lastEvent}</div>}
               <button className="chat" onClick={() => setEmotes((v) => !v)}><ChatIcon />Chat</button>
               <button className="call" data-testid="call-uno" onClick={() => tableAction({ action: "play", move: { type: "callUno" } })} aria-label="Call last card">
                 <CallButtonArt />
@@ -1053,16 +1238,20 @@ export function GameApp() {
                   const drawn = game.drawnCardId === card.id;
                   const raised = myTurn && (playable || drawn);
                   const dim = myTurn && !playable && !drawn;
+                  const dragging = dragShift?.id === card.id;
                   const top = spot.y - (raised ? 12 : 0) + (dim ? 8 : 0) - (lift === card.id ? 6 : 0);
+                  const shiftX = dragging ? dragShift.dx : 0;
+                  const shiftY = dragging ? dragShift.dy : 0;
                   return (
                     <div
                       key={card.id}
                       data-card-id={card.id}
                       data-playable={playable ? "1" : "0"}
                       data-drawn={drawn ? "1" : "0"}
-                      className={`card ${playable ? "playable" : ""} ${drawn ? "drawn" : ""} ${dim ? "dimmed" : ""} ${lift === card.id ? "lift" : ""}`}
-                      style={{ width: cardW, height: cardH, left: 0, top: 0, zIndex: raised ? 40 + index : index + 1, opacity: dealing || openingDeal || incoming.includes(card.id) ? 0 : dim ? 0.42 : 1, transform: `translate(${spot.x}px, ${top}px) rotate(${spot.rot}deg)` }}
+                      className={`card ${playable ? "playable" : ""} ${drawn ? "drawn" : ""} ${dim ? "dimmed" : ""} ${lift === card.id ? "lift" : ""} ${dragging ? "dragging" : ""}`}
+                      style={{ width: cardW, height: cardH, left: 0, top: 0, zIndex: dragging ? 80 : raised ? 40 + index : index + 1, opacity: dealing || openingDeal || incoming.includes(card.id) ? 0 : dim ? 0.42 : 1, transform: `translate(${spot.x + shiftX}px, ${top + shiftY}px) rotate(${dragging ? 0 : spot.rot}deg) scale(${dragging ? 1.08 : 1})` }}
                       onPointerDown={(event) => onCardPointerDown(card, event)}
+                      onPointerMove={(event) => onCardPointerMove(card, event)}
                       onPointerUp={(event) => onCardPointerUp(card, event)}
                       onPointerCancel={(event) => finishCardGesture(card, event.clientX, event.clientY)}
                       dangerouslySetInnerHTML={{ __html: cardSvg(card) }}
@@ -1071,6 +1260,7 @@ export function GameApp() {
                 })}
               </div>
               {flights.map((flight) => <FlightCard key={flight.key} flight={flight} />)}
+              {sparks.map((spark) => <span key={spark.id} className="spark" style={{ left: spark.x, top: spark.y, ["--dx" as string]: `${spark.dx}px`, ["--dy" as string]: `${spark.dy}px` }} />)}
               {game.phase === "drawn" && myTurn && <div className="drawnhint">Play the highlighted card</div>}
               {floats.map((item) => <div className="float" key={item.id} style={{ left: item.x, top: item.y }}>{item.text}</div>)}
               {error && <div className="toast errtoast">{error}</div>}
@@ -1124,7 +1314,7 @@ export function GameApp() {
                             <div key={card.id} className="receiptline">
                               <span className="chip" style={{ background: card.color === "wild" ? "linear-gradient(135deg,#e10600 0 25%,#0057b8 0 50%,#f5c400 0 75%,#1f9d32 0)" : COLOR_HEX[card.color] }} />
                               <CardFace card={card} className="receiptcard" />
-                              <span>{card.rank === "draw2" ? "+2" : card.rank === "wild4" ? "+4" : card.rank === "wild" ? "Wild" : card.rank === "skip" ? "Skip" : card.rank === "reverse" ? "Reverse" : card.rank}</span>
+                              <span>{card.rank === "draw2" ? "+2" : card.rank === "wild4" ? "+4" : card.rank === "wild" ? "Wild" : card.rank === "skip" ? "Skip" : card.rank === "reverse" ? "Reverse" : card.rank === "discardAll" ? "All" : card.rank}</span>
                               <b>{cardPoints(card)}</b>
                             </div>
                           ))}
