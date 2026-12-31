@@ -170,10 +170,14 @@ export function GameApp() {
   const [passwordOpen, setPasswordOpen] = useState(false);
   const [flights, setFlights] = useState<Flight[]>([]);
   const [colorFlourish, setColorFlourish] = useState(false);
+  const [dealing, setDealing] = useState(false);
+  const [incoming, setIncoming] = useState<string[]>([]);
+  const [hideDiscard, setHideDiscard] = useState(false);
   const seenEvents = useRef(0);
   const drag = useRef<{ id: string; x: number; y: number } | null>(null);
   const prevGame = useRef<PlayerView | null>(null);
   const dealtKey = useRef("");
+  const flightGen = useRef(0);
   const resumeTried = useRef(false);
   const lastTurn = useRef("");
   const tablePoll = useRef({ stop: false, inflight: Promise.resolve() });
@@ -321,14 +325,19 @@ export function GameApp() {
       prevGame.current = game;
       return;
     }
+    if (table.status !== "playing") dealtKey.current = "";
     const before = prevGame.current;
     prevGame.current = game;
-    const duration = motionMs(340);
+    const duration = motionMs(320);
     const sorted = sortHand(game.hand);
     const layout = handLayout(sorted.length);
     const next: Flight[] = [];
+    let deal = false;
+    let drawnIds: string[] = [];
+    let hideTop = false;
     if (table.status === "playing" && dealtKey.current !== table.code && sorted.length) {
       dealtKey.current = table.code;
+      deal = true;
       sorted.forEach((card, index) => {
         const toX = layout.handLeft + index * layout.spread;
         next.push({
@@ -339,9 +348,27 @@ export function GameApp() {
           dx: toX - 228,
           dy: 252 - 70,
           rot: (index - (sorted.length - 1) / 2) * 2.2,
-          delay: motionMs(36) * index,
+          delay: motionMs(16) * index,
           duration,
         });
+      });
+      opponents.forEach((seat, seatIndex) => {
+        const count = game.players.find((person) => person.id === seat.id)?.cardCount ?? 7;
+        const spot = seatSpot(Math.max(1, opponents.length), seatIndex);
+        const target = spot.fan === "left" ? { left: 196, top: 196 } : spot.fan === "right" ? { left: 636, top: 168 } : { left: Math.min(700, spot.left + 108), top: 28 };
+        for (let index = 0; index < Math.min(count, 7); index += 1) {
+          next.push({
+            key: `deal-${seat.id}-${index}`,
+            html: backSvg(),
+            x: 228,
+            y: 70,
+            dx: target.left - 228,
+            dy: target.top - 70,
+            rot: (index - 3) * 3,
+            delay: motionMs(16) * index,
+            duration,
+          });
+        }
       });
     } else if (before && before.seq !== game.seq) {
       const beforeIds = new Set(before.hand.map((card) => card.id));
@@ -353,6 +380,7 @@ export function GameApp() {
         const oldLayout = handLayout(old.length);
         const index = Math.max(0, old.findIndex((card) => card.id === played.id));
         const fromX = oldLayout.handLeft + index * oldLayout.spread;
+        hideTop = true;
         next.push({
           key: `play-${game.seq}`,
           html: cardSvg(played),
@@ -367,6 +395,7 @@ export function GameApp() {
       } else if (before.discardTop?.id !== game.discardTop?.id && game.discardTop) {
         const seatIndex = Math.max(0, opponents.findIndex((seat) => seat.id === before.turnPlayerId));
         const spot = seatSpot(Math.max(1, opponents.length), seatIndex);
+        hideTop = true;
         next.push({
           key: `opp-${game.seq}`,
           html: cardSvg(game.discardTop),
@@ -379,6 +408,7 @@ export function GameApp() {
           duration,
         });
       }
+      drawnIds = gained.map((card) => card.id);
       gained.forEach((card, order) => {
         const index = sorted.findIndex((item) => item.id === card.id);
         const toX = layout.handLeft + index * layout.spread;
@@ -389,8 +419,8 @@ export function GameApp() {
           y: 70,
           dx: toX - 228,
           dy: 252 - 70,
-          rot: 0,
-          delay: motionMs(28) * order,
+          rot: (index - (sorted.length - 1) / 2) * 2,
+          delay: motionMs(24) * order,
           duration,
         });
       });
@@ -412,14 +442,26 @@ export function GameApp() {
           duration,
         });
       }
-      if (before.currentColor !== game.currentColor || before.phase === "chooseColor") {
+      if (before.currentColor !== game.currentColor || (before.phase === "chooseColor" && game.phase !== "chooseColor")) {
         setColorFlourish(true);
         window.setTimeout(() => setColorFlourish(false), motionMs(420));
       }
     }
     if (!next.length) return;
+    setDealing(deal);
+    setIncoming(drawnIds);
+    setHideDiscard(hideTop);
     setFlights(next);
-    window.setTimeout(() => setFlights((cur) => (cur === next ? [] : cur)), duration + motionMs(36) * next.length + 30);
+    const gen = flightGen.current + 1;
+    flightGen.current = gen;
+    const settle = duration + motionMs(16) * Math.max(0, (deal ? sorted.length : next.length) - 1) + 40;
+    window.setTimeout(() => {
+      if (flightGen.current !== gen) return;
+      setFlights([]);
+      setDealing(false);
+      setIncoming([]);
+      setHideDiscard(false);
+    }, settle);
   }, [game?.seq, table?.code, table?.status, player, opponents]);
 
   async function enterAfterAuth(tableCode = joinCode) {
@@ -636,6 +678,7 @@ export function GameApp() {
   const turnLimit = game ? (game.rules.turnSeconds || (game.rules.fastTimer ? 5 : 0)) * 1000 : 0;
   const turnProgress = turnLimit && turnLeft != null ? Math.max(0, Math.min(1, turnLeft / turnLimit)) : 0;
 
+  const openingDeal = Boolean(game && table?.status === "playing" && dealtKey.current !== table.code);
   const hand = sortHand(game?.hand ?? []);
   const { cardW, cardH, spread, handLeft, handWidth } = handLayout(hand.length);
   const rivalRow = lobby?.opponents[Math.min(rival, Math.max(0, (lobby?.opponents.length ?? 1) - 1))];
@@ -846,7 +889,7 @@ export function GameApp() {
                 const shown = Math.min(cards, 8);
                 return (
                   <div key={seat.id}>
-                    <div className={`oppfan fan-${spot.fan}`} style={spot.fan === "top" ? { left: Math.min(690, spot.left + 98), top: 22 } : undefined}>
+                    <div className={`oppfan fan-${spot.fan}${dealing || openingDeal ? " dealing" : ""}`} style={spot.fan === "top" ? { left: Math.min(690, spot.left + 98), top: 22 } : undefined}>
                       {Array.from({ length: shown }, (_, cardIndex) => (
                         <CardFace key={cardIndex} back style={{ width: 34, height: 49, left: cardIndex * (spot.fan === "top" ? 16 : 14), top: spot.fan === "top" ? Math.abs(cardIndex - (shown - 1) / 2) * 1.4 : 0, transform: spot.fan === "top" ? `rotate(${(cardIndex - (shown - 1) / 2) * 4}deg)` : undefined, zIndex: cardIndex }} />
                       ))}
@@ -876,10 +919,11 @@ export function GameApp() {
               </button>
               <div className="arrows"><DirectionArrows direction={game.direction} /></div>
               <div className="discard">
-                <CardFace card={game.discardTop} className="disc under" style={{ width: 58, height: 84, left: 10, top: 16, transform: "rotate(-28deg)" }} />
-                <CardFace card={game.discardTop} className="disc" style={{ width: 64, height: 93, left: 30, top: 8, transform: "rotate(12deg)" }} />
+                <CardFace card={game.discardTop} className="disc under" style={{ width: 58, height: 84, left: 10, top: 16, transform: "rotate(-28deg)", opacity: hideDiscard ? 0 : 1 }} />
+                <CardFace card={game.discardTop} className="disc" style={{ width: 64, height: 93, left: 30, top: 8, transform: "rotate(12deg)", opacity: hideDiscard ? 0 : 1 }} />
               </div>
               <div className={`colorchip ${colorFlourish ? "flourish" : ""}`} style={{ background: game.currentColor === "yellow" ? "#fbe000" : game.currentColor === "red" ? "#e90010" : game.currentColor === "green" ? "#209c32" : "#0060ad" }} />
+              {colorFlourish && <div className="colorburst" style={{ background: game.currentColor === "yellow" ? "#fbe000" : game.currentColor === "red" ? "#e90010" : game.currentColor === "green" ? "#209c32" : "#0060ad" }} />}
               {game.pendingDraw > 0 && <div className="stack">+{game.pendingDraw}</div>}
               {game.lastEvent && <div className="toast">{game.lastEvent}</div>}
               <button className="chat" onClick={() => setEmotes((v) => !v)}><ChatIcon />Chat</button>
@@ -890,7 +934,7 @@ export function GameApp() {
                 <button className="btn yellow catch" data-testid="catch-uno" onClick={() => tableAction({ action: "play", move: { type: "catchUno", targetId: game.unoVulnerableId } })}>Catch</button>
               )}
               <button className="menubtn" onClick={() => setMenu((v) => !v)} aria-label="Table menu"><MenuIcon /></button>
-              <div className={`hand ${handWidth > 640 ? "scroll" : ""}`} data-testid="hand" data-phase={game.phase} data-turn={game.turnPlayerId} data-you={player.id} data-drawn={game.drawnCardId ?? ""}>
+              <div className={`hand ${handWidth > 640 ? "scroll" : ""} ${dealing || openingDeal ? "dealing" : ""}`} data-testid="hand" data-phase={game.phase} data-turn={game.turnPlayerId} data-you={player.id} data-drawn={game.drawnCardId ?? ""}>
                 {hand.map((card, index) => {
                   const mid = (hand.length - 1) / 2;
                   const offset = index - mid;
@@ -904,7 +948,7 @@ export function GameApp() {
                       data-playable={playable ? "1" : "0"}
                       data-drawn={drawn ? "1" : "0"}
                       className={`card ${playable ? "playable" : ""} ${drawn ? "drawn" : ""} ${lift === card.id ? "lift" : ""}`}
-                      style={{ width: cardW, height: cardH, left: handLeft + index * spread, top, zIndex: index + 1, transform: `rotate(${offset * (hand.length > 10 ? 1.2 : 2.2)}deg)` }}
+                      style={{ width: cardW, height: cardH, left: 0, top: 0, zIndex: index + 1, opacity: dealing || openingDeal || incoming.includes(card.id) ? 0 : 1, transform: `translate(${handLeft + index * spread}px, ${top}px) rotate(${offset * (hand.length > 10 ? 1.2 : 2.2)}deg)` }}
                       onPointerDown={(event) => onCardPointerDown(card, event)}
                       onPointerUp={(event) => onCardPointerUp(card, event)}
                       onPointerCancel={(event) => finishCardGesture(card, event.clientX, event.clientY)}
