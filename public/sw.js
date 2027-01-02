@@ -1,4 +1,4 @@
-const CACHE = "card-table-v3";
+const CACHE = "card-table-v4";
 const BASE = "/family-card-table/";
 
 self.addEventListener("install", (event) => {

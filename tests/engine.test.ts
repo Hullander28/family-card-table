@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import * as clientEngine from "../src/engine.ts";
+import * as serverEngine from "../supabase/functions/cardtable_api/engine.ts";
 import { describe, it } from "node:test";
 import {
   applyAction,
@@ -566,7 +568,8 @@ describe("discard all", () => {
     ], card("t", "red", "9"));
     applyAction(state, "a", { type: "play", cardIds: ["da"] }, 2);
     assert.deepEqual(state.players[0].hand.map((c) => c.id).sort(), ["b1", "w"]);
-    assert.equal(state.discard.at(-1)?.id, "r2");
+    assert.deepEqual(state.discard.map((c) => c.id), ["t", "r1", "r2", "da"]);
+    assert.equal(viewFor(state, "b").discardTop.id, "da");
     assert.equal(state.lastDump?.cards.length, 2);
     assert.equal(state.turnIndex, 1);
     assert.equal(state.phase, "play");
@@ -623,6 +626,76 @@ describe("discard all", () => {
     stacked.pendingKind = "draw2";
     assert.equal(viewFor(stacked, "a").playableIds.includes("da"), false);
     assert.equal(viewFor(stacked, "a").playableIds.includes("d2"), true);
+  });
+
+  it("leaves Discard All on top for every color and limits the next player's cards", () => {
+    const colors = ["red", "yellow", "green", "blue"] as const;
+    for (const color of colors) {
+      for (const count of [0, 3]) {
+        for (const bots of [false, true]) {
+          const others = colors.filter((c) => c !== color);
+          const matching: Card[] = [
+            card("m1", color, "0"),
+            card("m2", color, "7"),
+            card("m3", color, "draw2"),
+          ].slice(0, count);
+          const hand: Card[] = [
+            ...matching,
+            card("keep1", others[0], "2"),
+            card("keep2", others[1], "4"),
+          ];
+          hand.splice(bots ? 0 : hand.length, 0, card("da", color, "discardAll"));
+          const base = createMatch(seats, rules({ zeroSeven: true, stackDraw: true }), 1, 1);
+          force(base, [
+            hand,
+            [
+              card("match", color, "5"),
+              card("other", others[0], "6"),
+              card("sameNumber", others[0], "7"),
+              card("otherAll", others[2], "discardAll"),
+              card("wild", "wild", "wild"),
+              card("wild4", "wild", "wild4"),
+            ],
+          ], card("t", others[0], "discardAll"));
+          for (const engine of [clientEngine, serverEngine]) {
+            const state = structuredClone(base);
+            if (bots) engine.playForAway(state, 2);
+            else engine.applyAction(state, "a", { type: "play", cardIds: ["da"] }, 2);
+            assert.deepEqual(state.discard.map((c) => c.id), ["t", ...matching.map((c) => c.id), "da"]);
+            assert.deepEqual(state.players[0].hand.map((c) => c.id), ["keep1", "keep2"]);
+            assert.equal(state.currentColor, color);
+            assert.equal(state.phase, "play");
+            assert.equal(state.turnIndex, 1);
+            assert.equal(state.direction, 1);
+            assert.equal(state.pendingDraw, 0);
+            const view = engine.viewFor(state, "b");
+            assert.equal(view.discardTop.id, "da");
+            assert.deepEqual(view.playableIds, ["match", "otherAll", "wild", "wild4"]);
+            assert.throws(() => engine.applyAction(structuredClone(state), "b", { type: "play", cardIds: ["sameNumber"] }, 3), /cannot be played/);
+            for (const id of view.playableIds) {
+              assert.doesNotThrow(() => engine.applyAction(structuredClone(state), "b", { type: "play", cardIds: [id] }, 3));
+            }
+          }
+        }
+      }
+    }
+  });
+
+  it("keeps Discard All on top when it ends the round", () => {
+    for (const engine of [clientEngine, serverEngine]) {
+      for (const matching of [[], [card("y1", "yellow", "9"), card("y2", "yellow", "skip")]]) {
+        const state = force(createMatch(seats, rules(), 1, 1), [
+          [card("da", "yellow", "discardAll"), ...matching],
+          [card("z", "blue", "4")],
+        ], card("t", "yellow", "2"));
+        engine.applyAction(state, "a", { type: "play", cardIds: ["da"] }, 2);
+        assert.equal(state.phase, "ended");
+        assert.equal(state.winnerId, "a");
+        assert.deepEqual(state.discard.map((c) => c.id), ["t", ...matching.map((c) => c.id), "da"]);
+        assert.equal(engine.viewFor(state, "b").discardTop.id, "da");
+        assert.equal(state.currentColor, "yellow");
+      }
+    }
   });
 
   it("leaves Discard All cards out of the deck when the rule is off", () => {

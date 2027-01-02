@@ -42,7 +42,7 @@ const RULE_ROWS: { key: keyof Rules; icon: string; title: string; detail: string
   { key: "zeroSeven", icon: "0/7", title: "0 and 7 swap hands", detail: "0 passes every hand along; 7 swaps two hands" },
   { key: "sameNumber", icon: "#", title: "Pair same numbers, different colors", detail: "Play the same number together in different colors" },
   { key: "mustPlayDrawn", icon: "1", title: "Must play a drawn card", detail: "A playable draw stays highlighted until it is played" },
-  { key: "discardAll", icon: "↓", title: "Discard All cards", detail: "Play one to dump every other card of that color" },
+  { key: "discardAll", icon: "↓", title: "Discard All cards", detail: "Dump every other card of that color; Discard All lands on top" },
 ];
 
 type Flight = {
@@ -61,6 +61,8 @@ type Flight = {
   faceAtEnd?: boolean;
   lift?: boolean;
   order?: number;
+  layer?: number;
+  holdStart?: boolean;
 };
 
 function motionMs(base: number) {
@@ -161,13 +163,14 @@ const FlightLayer = memo(forwardRef<FlightHandle>(function FlightLayer(_, handle
       node.style.visibility = "visible";
       node.style.willChange = "transform, opacity";
       node.style.transform = `translate(${flight.x}px, ${flight.y}px)`;
+      node.style.zIndex = flight.layer === undefined ? "" : String(flight.layer);
       if (node.dataset.html !== flight.html) {
         node.classList.add("back");
         node.replaceChildren();
         node.style.backgroundImage = `url("${flight.html === backSvg() ? backUrl() : svgUrl(flight.html)}")`;
         node.dataset.html = flight.html;
       }
-      anims.current.push(node.animate(flightFrames(flight), { duration: flight.duration, delay: flight.delay, easing: "cubic-bezier(.22,.8,.24,1)", fill: "forwards" }));
+      anims.current.push(node.animate(flightFrames(flight), { duration: flight.duration, delay: flight.delay, easing: "cubic-bezier(.22,.8,.24,1)", fill: flight.holdStart ? "both" : "forwards" }));
     });
   };
 
@@ -621,20 +624,6 @@ export function GameApp() {
           ? handSpot(oldLayout, Math.max(0, old.findIndex((card) => card.id === lead.id)), old.length)
           : { x: seat.left, y: seat.top, rot: 0 };
         hideTop = true;
-        if (lead || !mine) {
-          next.push({
-            key: `dump-lead-${game.seq}`,
-            html: cardSvg(lead),
-            x: origin.x,
-            y: origin.y,
-            dx: board.discardX - origin.x,
-            dy: board.discardY - origin.y,
-            rot: 14,
-            delay: 0,
-            duration: motionMs(420),
-            slam: true,
-          });
-        }
         dump.cards.forEach((card, order) => {
           const from = mine
             ? handSpot(oldLayout, Math.max(0, old.findIndex((item) => item.id === card.id)), old.length)
@@ -647,7 +636,8 @@ export function GameApp() {
             dx: board.discardX - from.x + (order - (dump.cards.length - 1) / 2) * 10,
             dy: board.discardY - from.y,
             rot: (order - (dump.cards.length - 1) / 2) * 12,
-            delay: motionMs(500),
+            delay: 0,
+            layer: 23,
             duration: motionMs(980),
             slam: true,
             lift: true,
@@ -655,14 +645,31 @@ export function GameApp() {
             faceAtEnd: true,
           });
         });
+        if (lead || !mine) {
+          next.push({
+            key: `dump-lead-${game.seq}`,
+            html: cardSvg(lead),
+            x: origin.x,
+            y: origin.y,
+            dx: board.discardX - origin.x,
+            dy: board.discardY - origin.y,
+            rot: 14,
+            delay: dump.cards.length ? motionMs(980) : 0,
+            duration: motionMs(420),
+            layer: 24,
+            holdStart: true,
+            slam: true,
+          });
+        }
+        const landed = dump.cards.length ? motionMs(980) + motionMs(340) : motionMs(340);
         window.setTimeout(() => {
           setPileFlash(true);
           setPileBump(true);
           window.setTimeout(() => setPileFlash(false), motionMs(260));
           window.setTimeout(() => setPileBump(false), motionMs(280));
-        }, motionMs(400));
-        window.setTimeout(() => setPileGlow(true), motionMs(420));
-        window.setTimeout(() => setPileGlow(false), motionMs(2100));
+        }, landed);
+        window.setTimeout(() => setPileGlow(true), landed);
+        window.setTimeout(() => setPileGlow(false), motionMs(2400));
         playSfx("dump");
       } else if (lost.length) {
         const played = lost.find((card) => card.id === game.discardTop?.id) ?? lost[lost.length - 1];
@@ -958,7 +965,10 @@ export function GameApp() {
     flyingRef.current = true;
     const gen = flightGen.current + 1;
     flightGen.current = gen;
-    const dumpTail = next.some((flight) => flight.key.startsWith("dump-")) ? motionMs(500) + motionMs(980) : 0;
+    const dumpTail = next.reduce((longest, flight) =>
+      flight.key.startsWith("dump-") || flight.key.startsWith("opt-dump-")
+        ? Math.max(longest, flight.delay + flight.duration)
+        : longest, 0);
     const settle = Math.max(duration, dumpTail) + motionMs(16) * Math.max(0, count - 1) + 40;
     const started = performance.now();
     const wait = (now: number) => {
@@ -1096,18 +1106,6 @@ export function GameApp() {
     const index = Math.max(0, shown.findIndex((item) => item.id === lead.id));
     const from = handSpot(oldLayout, index, shown.length);
     if (dump) {
-      next.push({
-        key: `opt-dump-lead-${lead.id}`,
-        html: cardSvg(lead),
-        x: from.x,
-        y: from.y,
-        dx: boardNow.discardX - from.x,
-        dy: boardNow.discardY - from.y,
-        rot: 14,
-        delay: 0,
-        duration: motionMs(420),
-        slam: true,
-      });
       dumped.forEach((item, order) => {
         const spot = handSpot(oldLayout, Math.max(0, shown.findIndex((cardItem) => cardItem.id === item.id)), shown.length);
         next.push({
@@ -1118,7 +1116,8 @@ export function GameApp() {
           dx: boardNow.discardX - spot.x + (order - (dumped.length - 1) / 2) * 10,
           dy: boardNow.discardY - spot.y,
           rot: (order - (dumped.length - 1) / 2) * 12,
-          delay: motionMs(500),
+          delay: 0,
+          layer: 23,
           duration: motionMs(980),
           slam: true,
           lift: true,
@@ -1126,14 +1125,29 @@ export function GameApp() {
           faceAtEnd: true,
         });
       });
+      next.push({
+        key: `opt-dump-lead-${lead.id}`,
+        html: cardSvg(lead),
+        x: from.x,
+        y: from.y,
+        dx: boardNow.discardX - from.x,
+        dy: boardNow.discardY - from.y,
+        rot: 14,
+        delay: dumped.length ? motionMs(980) : 0,
+        duration: motionMs(420),
+        layer: 24,
+        holdStart: true,
+        slam: true,
+      });
+      const landed = dumped.length ? motionMs(980) + motionMs(340) : motionMs(340);
       window.setTimeout(() => {
         setPileFlash(true);
         setPileBump(true);
         window.setTimeout(() => setPileFlash(false), motionMs(260));
         window.setTimeout(() => setPileBump(false), motionMs(280));
-      }, motionMs(400));
-      window.setTimeout(() => setPileGlow(true), motionMs(420));
-      window.setTimeout(() => setPileGlow(false), motionMs(2100));
+      }, landed);
+      window.setTimeout(() => setPileGlow(true), landed);
+      window.setTimeout(() => setPileGlow(false), motionMs(2400));
       playSfx("dump");
     } else {
       next.push({

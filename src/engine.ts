@@ -472,15 +472,16 @@ function validatePlaySet(state: GameState, player: PlayerState, cardIds: string[
 function playCards(state: GameState, player: PlayerState, cards: Card[], now: number, jump: boolean) {
   for (const card of cards) {
     player.hand = player.hand.filter((c) => c.id !== card.id);
-    state.discard.push(card);
   }
   const dumpLead = [...cards].reverse().find((card) => card.rank === "discardAll" && card.color !== "wild");
   if (dumpLead && dumpLead.color !== "wild" && state.rules.discardAll !== false) {
     const dumped = player.hand.filter((card) => card.color === dumpLead.color);
     player.hand = player.hand.filter((card) => card.color !== dumpLead.color);
-    state.discard.push(...dumped);
+    // The Discard All card is the last card played and stays on top of the pile.
+    state.discard.push(...dumped, ...cards);
     state.lastDump = { playerId: player.id, color: dumpLead.color, lead: dumpLead, cards: dumped };
   } else {
+    state.discard.push(...cards);
     state.lastDump = null;
   }
   if (jump) {
