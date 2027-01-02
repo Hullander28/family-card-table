@@ -394,3 +394,75 @@ svg { display: block; }
   .confetti { display: none; }
   .spotbeam { animation: none; }
 }
+
+
+/* GD-62 full pass: new themes, quick reaction bubbles, dealer shuffle intro, stats & settings polish. */
+.theme-holiday { background: #230a0c; }
+.theme-holiday .nametag, .theme-holiday .timer, .theme-holiday .settings, .theme-holiday .chat { background: #2e0f12ed; border-color: #ffe79966; }
+.theme-gamenight { background: #0d1124; }
+.theme-gamenight .nametag, .theme-gamenight .timer, .theme-gamenight .settings, .theme-gamenight .chat { background: #141e3fed; border-color: #f2d69466; }
+
+.dialog { max-height: 90%; overflow: auto; }
+.audiorow.viberow { grid-template-columns: 84px 56px 1fr; }
+.vibehint { font-size: 12px; color: #dbeaff; opacity: .85; text-align: left; }
+
+.emotes { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 10px; }
+.emotes button { min-height: 44px; border-radius: 12px; background: #13396e; border: 2px solid #8ec5ff66; color: #fff; font-size: 24px; cursor: pointer; display: flex; align-items: center; justify-content: center; }
+.emotes button.phrase { font: 400 15px/1 "Lilita One", sans-serif; color: #ffe14a; padding: 0 6px; }
+.emotes button:active { transform: scale(.94); }
+
+.chatbubble { position: absolute; left: calc(100% + 10px); top: 4px; z-index: 30; max-width: 150px; padding: 5px 11px; border-radius: 14px; background: #fffef6; color: #1a2433; border: 2px solid #ffe14a; font: 800 16px/1.15 "Nunito", sans-serif; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; box-shadow: 0 4px 10px #0006; pointer-events: none; animation: chatpop 2.2s cubic-bezier(.2,1.25,.35,1) forwards; }
+.chatbubble:before { content: ""; position: absolute; left: -8px; top: 10px; border: 6px solid transparent; border-right-color: #ffe14a; border-left: 0; }
+.chatbubble.selfbubble { left: calc(100% + 10px); top: -8px; }
+.stage.portrait .player:not(.self) .chatbubble { left: calc(100% + 10px); top: 12px; }
+.stage.portrait .self .chatbubble { left: 6px; top: -44px; }
+.stage.portrait .self .chatbubble:before { left: 16px; top: auto; bottom: -8px; border: 6px solid transparent; border-top-color: #ffe14a; border-bottom: 0; }
+@keyframes chatpop { 0% { transform: scale(.3) translateY(8px); opacity: 0; } 14% { transform: scale(1.12) translateY(0); opacity: 1; } 22% { transform: scale(1); opacity: 1; } 82% { transform: scale(1); opacity: 1; } 100% { transform: scale(.86) translateY(-8px); opacity: 0; } }
+
+.shuffleintro { position: absolute; width: 86px; height: 70px; z-index: 25; pointer-events: none; }
+.shuffleintro i { position: absolute; left: 20px; top: 6px; width: 46px; height: 64px; border-radius: 6px; background: linear-gradient(135deg, #1b1b22, #2b0f12); border: 2px solid #fff; box-shadow: 0 3px 8px #0007; }
+.shuffleintro i:after { content: "UNO"; position: absolute; inset: 18px 4px; display: flex; align-items: center; justify-content: center; border-radius: 50%; background: #d01212; color: #ffe14a; font: 900 italic 11px/1 "Poppins", sans-serif; transform: rotate(-18deg); }
+.shuffleintro .half.left { animation: shufleft 2.4s cubic-bezier(.3,.7,.3,1) forwards; }
+.shuffleintro .half.right { animation: shufright 2.4s cubic-bezier(.3,.7,.3,1) forwards; }
+.shuffleintro .riffle { animation: shufriffle 1.3s ease-in-out forwards; opacity: 0; }
+.shuffleintro .riffle.r1 { animation-delay: .35s; }
+.shuffleintro .riffle.r2 { animation-delay: .52s; }
+.shuffleintro .riffle.r3 { animation-delay: .69s; }
+.shuffleintro .riffle.r4 { animation-delay: .86s; }
+@keyframes shufleft { 0% { transform: translate(0,0) rotate(0); } 18% { transform: translate(-34px,-6px) rotate(-14deg); } 55% { transform: translate(-6px,-4px) rotate(-3deg); } 75% { transform: translate(0,-14px) rotate(4deg); } 100% { transform: translate(0,0) rotate(0); } }
+@keyframes shufright { 0% { transform: translate(0,0) rotate(0); } 18% { transform: translate(34px,-6px) rotate(14deg); } 55% { transform: translate(6px,-2px) rotate(3deg); } 75% { transform: translate(0,2px) rotate(-2deg); } 100% { transform: translate(0,0) rotate(0); } }
+@keyframes shufriffle { 0% { transform: translate(-24px,-16px) rotate(-12deg) scale(.96); opacity: 0; } 25% { opacity: 1; } 55% { transform: translate(0,-24px) rotate(0deg) scale(1.04); opacity: 1; } 100% { transform: translate(0,0) rotate(0) scale(1); opacity: 0; } }
+
+.statsdialog { min-width: 320px; max-width: 420px; }
+.statgrid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin: 10px 0; }
+.statbox { background: #103261; border: 2px solid #8ec5ff44; border-radius: 12px; padding: 8px 10px; text-align: center; }
+.statbox.streak { border-color: #ffe14a99; background: #193e6d; }
+.statbox span { display: block; font-size: 12px; color: #b9d7ff; text-transform: uppercase; letter-spacing: .5px; }
+.statbox b { display: block; font: 400 24px/1.15 "Lilita One", sans-serif; color: #ffe14a; margin: 2px 0; }
+.statbox small { display: block; font-size: 11px; color: #d8e9ff; opacity: .85; }
+.favcolor { display: flex; align-items: center; justify-content: space-between; background: #103261; border-radius: 10px; padding: 8px 12px; margin-bottom: 10px; }
+.favcolor > span { font-size: 13px; color: #b9d7ff; font-weight: 800; }
+.favpill { display: flex; align-items: center; gap: 6px; }
+.favpill i { width: 14px; height: 14px; border-radius: 50%; border: 2px solid #fff; display: inline-block; }
+.favpill b { font: 400 18px/1 "Lilita One", sans-serif; color: #fff; }
+.favpill small { font-size: 12px; color: #cfe3ff; }
+.colorbars { display: flex; flex-direction: column; gap: 5px; margin-bottom: 12px; }
+.cbar { display: grid; grid-template-columns: 56px 1fr 28px; gap: 8px; align-items: center; font-size: 12px; }
+.ctrack { height: 10px; background: #0a2042; border-radius: 999px; overflow: hidden; }
+.ctrack i { display: block; height: 100%; border-radius: 999px; transition: width .3s ease; }
+
+@media (prefers-reduced-motion: reduce) {
+  .chatbubble, .shuffleintro i { animation-duration: .08s; }
+}
+
+/* Compact stats & settings dialogs so they fit 390px lobby stage without scrolling. */
+.audiodialog { padding: 14px 18px; }
+.audiodialog .btn.yellow { min-height: 36px; flex: none; margin-top: 6px; }
+.statsdialog { padding: 12px 16px; min-width: 340px; max-width: 440px; }
+.statsdialog h2 { margin-bottom: 6px; font-size: 24px; }
+.statgrid { gap: 6px; margin: 6px 0; }
+.statbox { padding: 5px 8px; }
+.statbox b { font-size: 20px; margin: 0; }
+.favcolor { padding: 5px 10px; margin-bottom: 6px; }
+.colorbars { display: grid; grid-template-columns: repeat(2, 1fr); gap: 4px 12px; margin-bottom: 8px; }
+.statsdialog .btn.yellow { min-height: 36px; flex: none; }

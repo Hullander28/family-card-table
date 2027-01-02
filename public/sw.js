@@ -1,4 +1,4 @@
-const CACHE = "card-table-v5";
+const CACHE = "card-table-v6";
 const BASE = "/family-card-table/";
 
 self.addEventListener("install", (event) => {
@@ -8,6 +8,8 @@ self.addEventListener("install", (event) => {
     `${BASE}icon.svg`,
     `${BASE}themes/classic-green.svg`,
     `${BASE}themes/wood-table.svg`,
+    `${BASE}themes/cozy-holiday.svg`,
+    `${BASE}themes/game-night-felt.svg`,
     `${BASE}fonts/nunito-latin-800-normal.woff2`,
     `${BASE}fonts/nunito-latin-900-normal.woff2`,
     `${BASE}fonts/lilita-one-latin-400-normal.woff2`,
@@ -19,36 +21,33 @@ self.addEventListener("install", (event) => {
 self.addEventListener("activate", (event) => {
   event.waitUntil((async () => {
     const keys = await caches.keys();
-    // Cache storage is shared by every GitHub Pages project on this origin.
-    await Promise.all(keys.filter((key) => key.startsWith("card-table-") && key !== CACHE).map((key) => caches.delete(key)));
+    await Promise.all(keys.filter((key) => key !== CACHE).map((key) => caches.delete(key)));
     await self.clients.claim();
   })());
 });
 
 self.addEventListener("fetch", (event) => {
-  const url = new URL(event.request.url);
-  if (event.request.method !== "GET" || url.origin !== location.origin || !url.pathname.startsWith(BASE)) return;
-  const hashed = url.pathname.includes("/assets/") || url.pathname.includes("/fonts/") || url.pathname.includes("/themes/");
-  event.respondWith((async () => {
-    const cache = await caches.open(CACHE);
-    if (hashed) {
-      const hit = await cache.match(event.request);
-      if (hit) return hit;
-    }
-    try {
-      const fresh = event.request.mode === "navigate"
-        ? await fetch(event.request.url, { cache: "no-cache", credentials: "same-origin" })
-        : await fetch(event.request);
-      if (fresh.ok) cache.put(event.request, fresh.clone());
-      return fresh;
-    } catch (error) {
-      const hit = await cache.match(event.request);
-      if (hit) return hit;
-      if (event.request.mode === "navigate") {
-        const shell = await cache.match(BASE);
-        if (shell) return shell;
+  const req = event.request;
+  if (req.method !== "GET") return;
+  const url = new URL(req.url);
+  if (url.origin !== self.location.origin) return;
+  if (req.mode === "navigate") {
+    event.respondWith(
+      fetch(req).then((res) => {
+        const copy = res.clone();
+        caches.open(CACHE).then((cache) => cache.put(BASE, copy));
+        return res;
+      }).catch(() => caches.match(BASE)),
+    );
+    return;
+  }
+  event.respondWith(
+    caches.match(req).then((hit) => hit || fetch(req).then((res) => {
+      if (res.ok) {
+        const copy = res.clone();
+        caches.open(CACHE).then((cache) => cache.put(req, copy));
       }
-      throw error;
-    }
-  })());
+      return res;
+    })),
+  );
 });

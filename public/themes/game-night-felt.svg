@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 844 390" width="844" height="390">
+  <defs>
+    <radialGradient id="gfloor" cx="50%" cy="42%" r="72%">
+      <stop offset="0" stop-color="#222a4d"/>
+      <stop offset="1" stop-color="#0d1124"/>
+    </radialGradient>
+    <radialGradient id="gfelt" cx="50%" cy="46%" r="62%">
+      <stop offset="0" stop-color="#243a73"/>
+      <stop offset="0.58" stop-color="#192a56"/>
+      <stop offset="1" stop-color="#101b3a"/>
+    </radialGradient>
+    <linearGradient id="grim" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#5b4938"/>
+      <stop offset="0.5" stop-color="#3c2f24"/>
+      <stop offset="1" stop-color="#211912"/>
+    </linearGradient>
+    <linearGradient id="gbrass" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f2d694"/>
+      <stop offset="0.5" stop-color="#b99043"/>
+      <stop offset="1" stop-color="#f7e3b0"/>
+    </linearGradient>
+    <pattern id="gweave" width="16" height="16" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+      <path d="M0 8h16M8 0v16" stroke="#3c5ba6" stroke-width="0.6" opacity=".18"/>
+    </pattern>
+  </defs>
+  <rect width="844" height="390" fill="url(#gfloor)"/>
+  <ellipse cx="422" cy="214" rx="392" ry="168" fill="#14100c"/>
+  <ellipse cx="422" cy="206" rx="378" ry="158" fill="url(#grim)"/>
+  <ellipse cx="422" cy="206" rx="378" ry="158" fill="none" stroke="url(#gbrass)" stroke-width="2.5" opacity=".5"/>
+  <ellipse cx="422" cy="202" rx="352" ry="144" fill="url(#gfelt)"/>
+  <ellipse cx="422" cy="202" rx="352" ry="144" fill="url(#gweave)"/>
+  <ellipse cx="422" cy="202" rx="352" ry="144" fill="none" stroke="url(#gbrass)" stroke-opacity=".6" stroke-width="3"/>
+  <ellipse cx="422" cy="202" rx="302" ry="118" fill="none" stroke="#f2d694" stroke-opacity=".22" stroke-width="1.5"/>
+  <g fill="#f2d694" opacity=".28">
+    <path d="M422 86l5 6-5 6-5-6z"/>
+    <path d="M422 306l5 6-5 6-5-6z"/>
+    <path d="M114 202l6-5 6 5-6 5z"/>
+    <path d="M718 202l6-5 6 5-6 5z"/>
+  </g>
+</svg>
