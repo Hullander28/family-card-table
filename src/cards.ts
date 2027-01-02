@@ -131,3 +131,49 @@ export function warmCardImages(cards: Card[]) {
     void img.decode?.().catch(() => undefined);
   }
 }
+
+/*
+ * Pre-rasterized card bitmaps for flying cards. An SVG background can be re-rasterized
+ * whenever the card's scale or 3D tilt changes; a bitmap is rasterized once (off the
+ * critical path) and then only transformed by the compositor.
+ */
+const bitmapUrls = new Map<string, string>();
+const bitmapPending = new Set<string>();
+
+function bitmapScale() {
+  const dpr = typeof window === "undefined" ? 2 : window.devicePixelRatio || 1;
+  return Math.min(4, Math.max(2, dpr));
+}
+
+export function cardBitmap(html: string): string | null {
+  return bitmapUrls.get(html) ?? null;
+}
+
+export function prepareCardBitmap(html: string) {
+  if (typeof document === "undefined" || bitmapUrls.has(html) || bitmapPending.has(html)) return;
+  bitmapPending.add(html);
+  const img = new Image();
+  img.decoding = "async";
+  img.src = html === backSvg() ? backUrl() : svgUrl(html);
+  const draw = () => {
+    try {
+      const scale = bitmapScale();
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.round(64 * scale);
+      canvas.height = Math.round(92 * scale);
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      bitmapUrls.set(html, canvas.toDataURL("image/png"));
+    } catch { /* keep the SVG fallback */ }
+    bitmapPending.delete(html);
+  };
+  const ready = img.decode ? img.decode() : new Promise<void>((resolve, reject) => { img.onload = () => resolve(); img.onerror = () => reject(new Error("decode")); });
+  const fonts = (document as Document & { fonts?: FontFaceSet }).fonts;
+  Promise.all([ready, fonts?.ready ?? Promise.resolve()]).then(draw, () => bitmapPending.delete(html));
+}
+
+export function warmCardBitmaps(cards: Card[]) {
+  prepareCardBitmap(backSvg());
+  for (const card of cards) prepareCardBitmap(cardSvg(card));
+}

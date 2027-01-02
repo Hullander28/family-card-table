@@ -175,7 +175,7 @@ svg { display: block; }
 .deckbtn { position: absolute; left: 216px; top: 65px; width: 86px; height: 70px; z-index: 6; }
 .discard { position: absolute; left: 374px; top: 156px; width: 112px; height: 112px; z-index: 5; }
 .discard:after { content: ""; position: absolute; inset: -16px; border-radius: 50%; pointer-events: none; opacity: 0; background: radial-gradient(circle, #ffe14acc 0%, #ffb00055 46%, transparent 72%); transition: opacity .2s cubic-bezier(.22,.8,.24,1); }
-.discard.dumpglow:after, .discard.flash:after { opacity: 1; }
+.discard.dumpglow:after, .discard.flash:after, .discard[data-flash="1"]:after { opacity: 1; }
 .discard .under { opacity: .92; }
 .arrows { position: absolute; inset: 0; z-index: 3; pointer-events: none; }
 .arrows svg { width: 100%; height: 100%; }
@@ -297,7 +297,7 @@ svg { display: block; }
 .timer.urgent span, .timer em.urgent { color: #ff4d4d; animation: pulseclock .7s ease-in-out infinite; }
 .matchalert { position: absolute; left: 50%; top: 46px; transform: translateX(-50%); z-index: 36; padding: 6px 14px; border-radius: 12px; background: #7a1010ee; border: 2px solid #ffb4b4; color: #fff; font: 400 22px/1 "Lilita One", sans-serif; box-shadow: 0 0 16px #ff3b3b; pointer-events: none; }
 .deckarrow { position: absolute; width: 54px; height: 40px; z-index: 16; pointer-events: none; overflow: visible; animation: bob .85s cubic-bezier(.45,.05,.55,.95) infinite; }
-.discard.bump { animation: pilebump .28s cubic-bezier(.22,.8,.24,1); }
+.discard.bump, .discard[data-bump="1"] { animation: pilebump .28s cubic-bezier(.22,.8,.24,1); }
 .fx { position: absolute; inset: 0; z-index: 40; pointer-events: none; }
 @keyframes bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(7px); } }
 @keyframes pulseclock { 0%, 100% { opacity: 1; } 50% { opacity: .45; } }
@@ -337,8 +337,17 @@ svg { display: block; }
 
 /* GD-62 preview: richer card motion and celebration effects. */
 .flightlayer { perspective: 900px; }
-.flight { transform-style: preserve-3d; }
-.flight.shadowed { filter: drop-shadow(0 7px 5px #0007); }
+.flight { transform-style: preserve-3d; backface-visibility: visible; }
+/* Flying cards: shadow is a pre-blurred pseudo-layer rasterized once, never a per-frame filter. */
+.flight.shadowed { filter: none; }
+.flight .flightshadow { position: absolute; inset: 0; border-radius: 8px; background: #0005; transform: translate3d(0, 6px, -1px); filter: blur(4px); opacity: 0; pointer-events: none; }
+.flight.shadowed .flightshadow { opacity: 1; }
+.flight .flightface { position: absolute; inset: 0; background-repeat: no-repeat; background-position: center; background-size: 100% 100%; }
+.flight .flightback { opacity: 0; }
+@media (min-resolution: 3dppx) {
+  /* High-DPR phones (e.g. 3.75x): slightly tighter shadow blur keeps raster cheap. */
+  .flight .flightshadow { filter: blur(3px); }
+}
 
 .colorwave { position: absolute; width: 0; height: 0; z-index: 26; pointer-events: none; }
 .colorwave .ring { position: absolute; left: -60px; top: -60px; width: 120px; height: 120px; border-radius: 50%; border: 10px solid var(--wave); box-shadow: 0 0 28px var(--wave), inset 0 0 22px var(--wave); animation: wavegrow .9s cubic-bezier(.15,.7,.3,1) forwards; }
@@ -466,3 +475,10 @@ svg { display: block; }
 .favcolor { padding: 5px 10px; margin-bottom: 6px; }
 .colorbars { display: grid; grid-template-columns: repeat(2, 1fr); gap: 4px 12px; margin-bottom: 8px; }
 .statsdialog .btn.yellow { min-height: 36px; flex: none; }
+
+/* Flight hiding owned by the animation code (data attributes React never writes), so a
+   re-render mid-flight cannot reveal cards early or keep them hidden after landing. */
+.hand[data-flight-hide="1"] .card { opacity: 0 !important; transition: none; }
+.oppfan[data-flight-hide="1"] { opacity: 0 !important; }
+.hand .card[data-flight-incoming="1"] { opacity: 0 !important; }
+.discard .disc[data-flight-hide="1"] { opacity: 0 !important; }
