@@ -1,6 +1,7 @@
 import { forwardRef, memo, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
+import { flushSync } from "react-dom";
 import { api, writeSession } from "./api";
-import { backSvg, backUrl, cardSvg, svgUrl, warmBackImage, warmCardImages } from "./cards";
+import { backSvg, backUrl, cardBitmap, cardSvg, prepareCardBitmap, svgUrl, warmBackImage, warmCardBitmaps, warmCardImages } from "./cards";
 import { asset, pageUrl } from "./config";
 import { DEFAULT_RULES, TURN_CHOICES, cardPoints, sortHand, type Card, type Color, type PlayerView, type Rules } from "./engine";
 import { CallButtonArt, ChatIcon, DeckStack, DirectionArrows, GearIcon, MenuIcon, TimerIcon } from "./tableArt";
@@ -104,97 +105,196 @@ const T = {
   leadSolo: 640,
 };
 
-function flightFrames(flight: Flight) {
-  const order = flight.order ?? 0;
-  const ox = flight.x;
-  const oy = flight.y;
+/*
+ * Continuous card motion.
+ *
+ * The old flights used 6-9 keyframes, each segment with its own ease-out curve, so the
+ * card braked to a near stop at every keyframe and surged again (measured speed dropped
+ * to ~0 px/frame three or four times per flight). Now every flight is one continuous
+ * curve: a cubic Bezier path timed by a single monotonic easing, with rotation, tilt and
+ * scale as continuous functions of time, plus a damped settle after landing. The curve is
+ * sampled densely (one sample per ~7 ms) and played back with linear interpolation, and
+ * the browser runs it on the compositor, so it stays smooth even if the main thread is busy.
+ * Durations and landing points (where input unlocks) are unchanged.
+ */
+const SAMPLES_PER_SEC = 150;
+
+function bez(a: number, b: number, c: number, d: number, s: number) {
+  const m = 1 - s;
+  return m * m * m * a + 3 * m * m * s * b + 3 * m * s * s * c + s * s * s * d;
+}
+
+/** Cubic bezier timing curve (CSS cubic-bezier semantics). */
+function timing(x1: number, y1: number, x2: number, y2: number) {
+  const cx = 3 * x1, bx = 3 * (x2 - x1) - cx, ax = 1 - cx - bx;
+  const cy = 3 * y1, by = 3 * (y2 - y1) - cy, ay = 1 - cy - by;
+  const sx = (t: number) => ((ax * t + bx) * t + cx) * t;
+  const sy = (t: number) => ((ay * t + by) * t + cy) * t;
+  const dx = (t: number) => (3 * ax * t + 2 * bx) * t + cx;
+  return (x: number) => {
+    if (x <= 0) return 0;
+    if (x >= 1) return 1;
+    let t = x;
+    for (let i = 0; i < 8; i++) {
+      const err = sx(t) - x;
+      if (Math.abs(err) < 1e-6) return sy(t);
+      const d = dx(t);
+      if (Math.abs(d) < 1e-6) break;
+      t -= err / d;
+    }
+    let lo = 0, hi = 1;
+    t = x;
+    for (let i = 0; i < 30; i++) {
+      const v = sx(t);
+      if (Math.abs(v - x) < 1e-6) break;
+      if (v < x) lo = t; else hi = t;
+      t = (lo + hi) / 2;
+    }
+    return sy(t);
+  };
+}
+// Starts moving right away (a flick), cruises, and glides into the landing.
+const glide = timing(0.3, 0.42, 0.3, 1);
+// Deal: a touch softer at the start.
+const dealGlide = timing(0.36, 0.3, 0.28, 1);
+const smooth = (p: number) => { const q = Math.max(0, Math.min(1, p)); return q * q * (3 - 2 * q); };
+
+type Pose = { x: number; y: number; rot: number; rx: number; ry: number; scale: number; opacity: number; back: number };
+
+function flightPose(flight: Flight): { pose: (u: number) => Pose; flip: boolean } {
   const kind = flight.kind;
-  const at = (dx: number, dy: number, rot: number, scale: number, extra = "") =>
-    "translate(" + (ox + dx) + "px, " + (oy + dy) + "px) rotate(" + rot + "deg) scale(" + scale + ")" + extra;
-  const easeOut = "cubic-bezier(.18,.78,.24,1)";
-  const easeIn = "cubic-bezier(.42,.08,.68,.42)";
-  const easeSmooth = "cubic-bezier(.28,.64,.36,1)";
+  const order = flight.order ?? 0;
   const dist = Math.hypot(flight.dx, flight.dy) || 1;
   const bend = Math.min(82, Math.max(30, dist * 0.25));
   let nx = -flight.dy / dist;
   let ny = flight.dx / dist;
   if (ny > 0) { nx = -nx; ny = -ny; }
   const spin = flight.rot + (flight.rot >= 0 ? 18 : -18);
+  const flip = Boolean(flight.flipTo);
+
+  // Defaults (the old fallback branch: opponent draws and similar).
+  let land = 0.84;
+  let ease = glide;
+  const p0 = { x: 0, y: 0 };
+  let p1 = { x: flight.dx * 0.3 + nx * bend * 0.8, y: flight.dy * 0.25 + ny * bend * 0.8 - 10 };
+  let p2 = { x: flight.dx * 0.72 + nx * bend * 0.6, y: flight.dy * 0.68 + ny * bend * 0.6 - 6 };
+  let rot0 = 0, rotPeak = spin * 0.5, tilt = 10, yaw = 0;
+  let sc0 = 0.88, scPeak = 1.06, squash = 0.97;
+  let op0 = flight.faceAtEnd ? 0.4 : 0.3;
+  let bounce = 4, bounce2 = 1;
 
   if (flight.lift) {
+    land = 0.83;
     const flyAt = Math.min(0.46, 0.2 + order * 0.045);
-    return [
-      { transform: at(0, 0, 0, 1), offset: 0, easing: easeOut },
-      { transform: at(0, -28, -5, 1.07, " rotateX(8deg)"), offset: 0.14, easing: "linear" },
-      { transform: at(0, -32, -3, 1.08, " rotateX(10deg)"), offset: flyAt, easing: easeIn },
-      { transform: at(flight.dx * 0.32 + nx * bend * 0.55, flight.dy * 0.26 + ny * bend * 0.55 - 30, spin * 0.38, 1.14, " rotateX(18deg)"), offset: Math.min(0.66, flyAt + 0.18), easing: easeSmooth },
-      { transform: at(flight.dx * 0.72 + nx * bend * 0.38, flight.dy * 0.66 + ny * bend * 0.38 - 14, spin * 0.8, 1.1, " rotateX(10deg)"), offset: Math.min(0.79, flyAt + 0.34), easing: easeIn },
-      { transform: at(flight.dx, flight.dy, flight.rot, 0.93), offset: 0.85, easing: easeOut },
-      { transform: at(flight.dx, flight.dy - 6, flight.rot, 1.03), offset: 0.91, easing: easeOut },
-      { transform: at(flight.dx, flight.dy + 1.5, flight.rot, 0.992), offset: 0.96, easing: easeOut },
-      { transform: at(flight.dx, flight.dy, flight.rot, 1), offset: 1 },
-    ];
+    // Lift straight up out of the hand, then sweep over to the pile in one motion.
+    p1 = { x: 0, y: -34 - flyAt * 10 };
+    p2 = { x: flight.dx * 0.62 + nx * bend * 0.55, y: flight.dy * 0.5 + ny * bend * 0.55 - 30 };
+    rot0 = 0; rotPeak = spin * 0.55; tilt = 16;
+    sc0 = 1; scPeak = 1.14; squash = 0.94;
+    op0 = 1; bounce = 6; bounce2 = 1.5;
+  } else if (kind === "lead") {
+    land = 0.83;
+    p1 = { x: flight.dx * 0.2 + nx * bend * 0.8, y: flight.dy * 0.12 + ny * bend * 0.8 - 40 };
+    p2 = { x: flight.dx * 0.7 + nx * bend * 0.9, y: flight.dy * 0.55 + ny * bend * 0.9 - 40 };
+    rot0 = 0; rotPeak = flight.rot * 0.4 - 22; tilt = 20; yaw = -10;
+    sc0 = 1.02; scPeak = 1.24; squash = 0.89;
+    op0 = 1; bounce = 10; bounce2 = 2;
+  } else if (kind === "draw") {
+    land = 0.83;
+    p1 = { x: flight.dx * 0.2 + nx * bend * 0.5, y: flight.dy * 0.12 + ny * bend * 0.5 - 18 };
+    p2 = { x: flight.dx * 0.66 + nx * bend * 0.6, y: flight.dy * 0.56 + ny * bend * 0.6 - 18 };
+    rot0 = -9; rotPeak = -14; tilt = 10;
+    sc0 = 0.88; scPeak = 1.12; squash = 0.985;
+    op0 = 1; bounce = 9; bounce2 = 1;
+  } else if (kind === "deal") {
+    land = 0.88;
+    ease = dealGlide;
+    p1 = { x: flight.dx * 0.3 + nx * bend * 0.65, y: flight.dy * 0.26 + ny * bend * 0.65 - 10 };
+    p2 = { x: flight.dx * 0.72 + nx * bend * 0.45, y: flight.dy * 0.68 + ny * bend * 0.45 - 5 };
+    rot0 = -10; rotPeak = spin * 0.35; tilt = 12;
+    sc0 = 0.85; scPeak = 1.04; squash = 0.995;
+    op0 = 1; bounce = 4; bounce2 = 1;
+  } else if (flight.slam || kind === "play" || kind === "opp") {
+    land = 0.84;
+    p1 = { x: flight.dx * 0.22 + nx * bend * 0.8, y: flight.dy * 0.14 + ny * bend * 0.8 - 18 };
+    p2 = { x: flight.dx * 0.74 + nx * bend * 0.85, y: flight.dy * 0.62 + ny * bend * 0.85 - 18 };
+    rot0 = flip ? 0 : -5; rotPeak = spin * 0.55; tilt = flip ? 14 : 19; yaw = flip ? 0 : 6;
+    sc0 = 1.04; scPeak = 1.17; squash = 0.925;
+    op0 = 1; bounce = 7; bounce2 = 1.5;
   }
-  if (kind === "lead") {
-    return [
-      { transform: at(0, 0, 0, 1.02), offset: 0, easing: easeOut },
-      { transform: at(flight.dx * 0.18 + nx * bend * 0.7, flight.dy * 0.14 + ny * bend * 0.7 - 32, -16, 1.16, " rotateX(16deg)"), offset: 0.18, easing: easeSmooth },
-      { transform: at(flight.dx * 0.45 + nx * bend * 1.15, flight.dy * 0.36 + ny * bend * 1.15 - 48, flight.rot * 0.4 - 22, 1.24, " rotateX(22deg) rotateY(-10deg)"), offset: 0.42, easing: easeSmooth },
-      { transform: at(flight.dx * 0.76 + nx * bend * 0.42, flight.dy * 0.7 + ny * bend * 0.42 - 22, flight.rot + 12, 1.14, " rotateX(10deg)"), offset: 0.68, easing: easeIn },
-      { transform: at(flight.dx, flight.dy, flight.rot, 0.89), offset: 0.83, easing: easeOut },
-      { transform: at(flight.dx, flight.dy - 10, flight.rot, 1.065), offset: 0.9, easing: easeOut },
-      { transform: at(flight.dx, flight.dy + 2, flight.rot, 0.988), offset: 0.955, easing: easeOut },
-      { transform: at(flight.dx, flight.dy, flight.rot, 1), offset: 1 },
-    ];
+  const p3 = { x: flight.dx, y: flight.dy };
+
+  const pose = (u: number): Pose => {
+    if (u <= land) {
+      const p = u / land;
+      const s = ease(p);
+      const x = bez(p0.x, p1.x, p2.x, p3.x, s);
+      const y = bez(p0.y, p1.y, p2.y, p3.y, s);
+      const arc = Math.sin(Math.PI * s);
+      const rot = rot0 + (flight.rot - rot0) * s + (rotPeak - (rot0 + (flight.rot - rot0) * 0.5)) * arc;
+      // Squash builds only in the last stretch before touch-down.
+      const sq = smooth((p - 0.8) / 0.2);
+      const scale = sc0 + (scPeak - sc0) * arc * (1 - sq) + (squash - sc0) * sq;
+      const rx = tilt * arc * (1 - sq);
+      let ry = yaw * Math.sin(Math.PI * Math.min(1, s * 1.15)) * (1 - sq);
+      let back = 1;
+      if (flip) {
+        // Turn edge-on at the midpoint, swap faces there, and turn back face-up.
+        ry = 90 * Math.sin(Math.PI * smooth(p));
+        back = p < 0.5 ? 1 : 0;
+      } else if (kind === "draw") {
+        ry = 80 * Math.sin(Math.PI * smooth(Math.min(1, p * 1.05))) * (1 - sq);
+      }
+      const opacity = op0 + (1 - op0) * smooth(p / 0.3);
+      return { x, y, rot, rx, ry, scale, opacity, back };
+    }
+    // Settle: damped hop, then a smaller secondary settle, ending exactly at rest.
+    const v = (u - land) / (1 - land);
+    const hop = Math.sin(Math.PI * v) * Math.exp(-1.1 * v);
+    const second = Math.sin(2 * Math.PI * v) * (1 - v) * (1 - v);
+    const y = flight.dy - bounce * hop + bounce2 * second * 0.6;
+    const scale = 1 + (squash - 1) * (1 - smooth(v / 0.45)) + 0.035 * hop - 0.008 * second;
+    return { x: flight.dx, y, rot: flight.rot, rx: 0, ry: 0, scale, opacity: 1, back: 0 };
+  };
+  return { pose, flip };
+}
+
+const r2 = (n: number) => Math.round(n * 100) / 100;
+const r3 = (n: number) => Math.round(n * 1000) / 1000;
+
+function flightKeyframes(flight: Flight) {
+  const { pose, flip } = flightPose(flight);
+  const count = Math.max(48, Math.ceil((flight.duration / 1000) * SAMPLES_PER_SEC));
+  const card: Keyframe[] = [];
+  const back: Keyframe[] = [];
+  const front: Keyframe[] = [];
+  for (let i = 0; i <= count; i++) {
+    const u = i / count;
+    const q = pose(u);
+    card.push({
+      offset: u,
+      transform: "translate3d(" + r2(flight.x + q.x) + "px, " + r2(flight.y + q.y) + "px, 0) rotate(" + r2(q.rot) + "deg) rotateX(" + r2(q.rx) + "deg) rotateY(" + r2(q.ry) + "deg) scale(" + r3(q.scale) + ")",
+      opacity: r3(q.opacity),
+    });
+    if (flip) {
+      back.push({ offset: u, opacity: q.back });
+      front.push({ offset: u, opacity: 1 - q.back });
+    }
   }
-  if (kind === "draw") {
-    return [
-      { transform: at(0, 0, -9, 0.88), opacity: 1, offset: 0, easing: easeOut },
-      { transform: at(flight.dx * 0.18 + nx * bend * 0.45, flight.dy * 0.12 + ny * bend * 0.45 - 16, -15, 1.04, " rotateY(35deg) rotateX(8deg)"), opacity: 1, offset: 0.18, easing: easeSmooth },
-      { transform: at(flight.dx * 0.42 + nx * bend * 0.65, flight.dy * 0.34 + ny * bend * 0.65 - 22, -11, 1.12, " rotateY(68deg) rotateX(12deg)"), opacity: 1, offset: 0.38, easing: "linear" },
-      { transform: at(flight.dx * 0.7 + nx * bend * 0.35, flight.dy * 0.64 + ny * bend * 0.35 - 10, flight.rot * 0.55 - 4, 1.1, " rotateY(22deg) rotateX(6deg)"), opacity: 1, offset: 0.64, easing: easeOut },
-      { transform: at(flight.dx, flight.dy - 9, flight.rot - 2.5, 1.035), opacity: 1, offset: 0.83, easing: easeOut },
-      { transform: at(flight.dx, flight.dy + 2.5, flight.rot + 0.8, 0.988), opacity: 1, offset: 0.91, easing: easeOut },
-      { transform: at(flight.dx, flight.dy - 1, flight.rot, 1.006), opacity: 1, offset: 0.96, easing: easeOut },
-      { transform: at(flight.dx, flight.dy, flight.rot, 1), opacity: 1, offset: 1 },
-    ];
-  }
-  if (kind === "deal") {
-    return [
-      { transform: at(0, 0, -10, 0.85), opacity: 1, offset: 0, easing: easeOut },
-      { transform: at(flight.dx * 0.32 + nx * bend * 0.65, flight.dy * 0.28 + ny * bend * 0.65 - 10, spin * 0.35, 1.02, " rotateX(12deg)"), opacity: 1, offset: 0.34, easing: easeSmooth },
-      { transform: at(flight.dx * 0.7 + nx * bend * 0.45, flight.dy * 0.66 + ny * bend * 0.45 - 5, flight.rot * 0.8, 1.04, " rotateX(6deg)"), opacity: 1, offset: 0.68, easing: easeOut },
-      { transform: at(flight.dx, flight.dy - 4, flight.rot, 1.02), opacity: 1, offset: 0.88, easing: easeOut },
-      { transform: at(flight.dx, flight.dy + 1, flight.rot, 0.995), opacity: 1, offset: 0.95, easing: easeOut },
-      { transform: at(flight.dx, flight.dy, flight.rot, 1), opacity: 1, offset: 1 },
-    ];
-  }
-  if (flight.slam || kind === "play" || kind === "opp") {
-    const flip = Boolean(flight.flipTo);
-    return [
-      { transform: at(0, 0, flip ? 0 : -5, 1.04), offset: 0, easing: easeOut },
-      { transform: at(flight.dx * 0.22 + nx * bend * 0.72, flight.dy * 0.16 + ny * bend * 0.72 - 14, spin * 0.25, 1.12, flip ? " rotateY(42deg) rotateX(10deg)" : " rotateX(14deg) rotateY(-6deg)"), offset: 0.22, easing: easeSmooth },
-      { transform: at(flight.dx * 0.5 + nx * bend * 1.08, flight.dy * 0.42 + ny * bend * 1.08 - 22, spin * 0.58, 1.17, flip ? " rotateY(90deg) rotateX(14deg)" : " rotateX(19deg) rotateY(4deg)"), offset: 0.48, easing: easeSmooth },
-      { transform: at(flight.dx * 0.78 + nx * bend * 0.42, flight.dy * 0.74 + ny * bend * 0.42 - 8, flight.rot * 0.92, 1.08, flip ? " rotateY(28deg) rotateX(6deg)" : " rotateX(8deg)"), offset: 0.72, easing: easeIn },
-      { transform: at(flight.dx, flight.dy, flight.rot, 0.925), offset: 0.84, easing: easeOut },
-      { transform: at(flight.dx, flight.dy - 7, flight.rot, 1.038), offset: 0.9, easing: easeOut },
-      { transform: at(flight.dx, flight.dy + 1.5, flight.rot, 0.992), offset: 0.955, easing: easeOut },
-      { transform: at(flight.dx, flight.dy, flight.rot, 1), offset: 1 },
-    ];
-  }
-  return [
-    { transform: at(0, 0, 0, 0.88), opacity: flight.faceAtEnd ? 0.4 : 0.3, offset: 0, easing: easeOut },
-    { transform: at(flight.dx * 0.45 + nx * bend * 0.8, flight.dy * 0.4 + ny * bend * 0.8, spin * 0.5, 1.06, " rotateX(10deg)"), opacity: 1, offset: 0.52, easing: easeOut },
-    { transform: at(flight.dx, flight.dy - 4, flight.rot, 1.02), opacity: 1, offset: 0.88, easing: easeOut },
-    { transform: at(flight.dx, flight.dy + 1, flight.rot, 0.995), opacity: 1, offset: 0.95, easing: easeOut },
-    { transform: at(flight.dx, flight.dy, flight.rot, 1), opacity: 1, offset: 1 },
-  ];
+  return { card, back: flip ? back : null, front: flip ? front : null, samples: count + 1 };
 }
 
 type FlightHandle = {
   play: (flights: Flight[]) => void;
   clear: () => void;
+  /** Build nodes, faces and keyframes for an upcoming flight (the deal) ahead of time. */
+  prepare: (flights: Flight[]) => void;
+  warmPool: (count: number) => void;
 };
+
+// Enough pooled flight nodes for a 4-player deal (4 x 7 cards) plus a discard-all.
+const POOL = 32;
+const flightSig = (flights: Flight[]) => flights.map((f) => [f.key, f.html, f.flipTo ?? "", f.x, f.y, f.dx, f.dy, f.rot, f.delay, f.duration, f.kind ?? "", f.lift ? 1 : 0, f.order ?? 0, f.slam ? 1 : 0, f.layer ?? "", f.holdStart ? 1 : 0, f.faceAtEnd ? 1 : 0].join(",")).join("|");
 
 const FlightLayer = memo(forwardRef<FlightHandle>(function FlightLayer(_, handle) {
   const ref = useRef<HTMLDivElement>(null);
@@ -203,30 +303,57 @@ const FlightLayer = memo(forwardRef<FlightHandle>(function FlightLayer(_, handle
   const playing = useRef(false);
   const warmFrame = useRef(0);
   const flipTimers = useRef<number[]>([]);
+  const prepared = useRef<{ sig: string; frames: (ReturnType<typeof flightKeyframes> | undefined)[]; anims: (Animation[] | undefined)[]; flights: Flight[] } | null>(null);
+  const warmTimers = useRef<number[]>([]);
+  const preparedAnims = useRef<Animation[][]>([]);
+
+  const faceOf = (node: HTMLDivElement) => node.children[1] as HTMLDivElement;
+  const backOf = (node: HTMLDivElement) => node.children[2] as HTMLDivElement;
+  const imageFor = (html: string) => cardBitmap(html) ?? (html === backSvg() ? backUrl() : svgUrl(html));
 
   const ensure = (count: number) => {
     const root = ref.current;
     if (!root) return;
     const back = backSvg();
-    const image = backUrl();
-    while (nodes.current.length < Math.max(16, count)) {
+    while (nodes.current.length < Math.max(POOL, count)) {
       const node = document.createElement("div");
       node.className = "flight back";
       node.style.display = "block";
-      node.style.visibility = "hidden";
+      node.style.visibility = "visible";
+      node.style.opacity = "0";
       node.style.willChange = "transform, opacity";
-      node.style.backgroundImage = `url("${image}")`;
+      const shadow = document.createElement("i");
+      shadow.className = "flightshadow";
+      const face = document.createElement("div");
+      face.className = "flightface";
+      face.style.backgroundImage = `url("${imageFor(back)}")`;
+      const backFace = document.createElement("div");
+      backFace.className = "flightface flightback";
+      backFace.style.backgroundImage = `url("${imageFor(back)}")`;
+      backFace.style.opacity = "0";
+      node.append(shadow, face, backFace);
       node.dataset.html = back;
       root.appendChild(node);
       nodes.current.push(node);
     }
   };
 
+  const setFaceImage = (node: HTMLDivElement, html: string) => {
+    if (node.dataset.html === html && node.dataset.bitmap === (cardBitmap(html) ? "1" : "0")) return;
+    faceOf(node).style.backgroundImage = `url("${imageFor(html)}")`;
+    node.dataset.html = html;
+    node.dataset.bitmap = cardBitmap(html) ? "1" : "0";
+    if (!cardBitmap(html)) prepareCardBitmap(html);
+  };
+
+  // Parked nodes stay visible-but-transparent so their compositor layers and card
+  // bitmaps stay uploaded; showing them for a flight is then just a transform/opacity change.
   const park = (node: HTMLDivElement) => {
     node.style.display = "block";
-    node.style.visibility = "hidden";
+    node.style.visibility = "visible";
+    node.style.opacity = "0";
     node.style.willChange = "transform, opacity";
-    node.style.transform = "translate(-240px, -240px)";
+    node.style.transform = "translate3d(-240px, -240px, 0)";
   };
 
   const clear = () => {
@@ -245,10 +372,19 @@ const FlightLayer = memo(forwardRef<FlightHandle>(function FlightLayer(_, handle
       cancelAnimationFrame(warmFrame.current);
       warmFrame.current = 0;
     }
+    for (const timer of warmTimers.current) window.clearTimeout(timer);
+    warmTimers.current = [];
     for (const anim of anims.current) anim.cancel();
     anims.current = [];
     for (const timer of flipTimers.current) window.clearTimeout(timer);
     flipTimers.current = [];
+    const ready = prepared.current && prepared.current.sig === flightSig(flights) ? prepared.current : null;
+    prepared.current = null;
+    // Paused animations built ahead of time are reused; drop any that belong to a stale plan.
+    if (!ready) for (const list of preparedAnims.current) for (const anim of list) anim.cancel();
+    preparedAnims.current = [];
+    // Pass 1: prepare every node (image lookups, class/style writes) before any animation starts.
+    const batch: { node: HTMLDivElement; flight: Flight; frames: ReturnType<typeof flightKeyframes> }[] = [];
     nodes.current.forEach((node, index) => {
       const flight = flights[index];
       if (!flight) {
@@ -258,57 +394,158 @@ const FlightLayer = memo(forwardRef<FlightHandle>(function FlightLayer(_, handle
       node.style.display = "block";
       node.style.visibility = "visible";
       node.style.willChange = "transform, opacity";
-      node.style.transform = `translate(${flight.x}px, ${flight.y}px)`;
+      node.style.transform = `translate3d(${flight.x}px, ${flight.y}px, 0)`;
+      node.style.opacity = "1";
       node.style.zIndex = flight.layer === undefined ? "" : String(flight.layer);
       node.classList.toggle("shadowed", flight.kind !== "deal");
-      if (node.dataset.html !== flight.html) {
-        node.classList.add("back");
-        node.replaceChildren();
-        node.style.backgroundImage = `url("${flight.html === backSvg() ? backUrl() : svgUrl(flight.html)}")`;
-        node.dataset.html = flight.html;
-      }
-      const setFace = (html: string) => {
-        if (node.dataset.html === html) return;
-        node.classList.add("back");
-        node.replaceChildren();
-        node.style.backgroundImage = "url(" + JSON.stringify(html === backSvg() ? backUrl() : svgUrl(html)) + ")";
-        node.dataset.html = html;
-      };
+      const backFace = backOf(node);
       if (flight.flipTo) {
-        setFace(backSvg());
-        const flipTo = flight.flipTo;
-        const timer = window.setTimeout(() => { if (playing.current) { setFace(flipTo); playSfx("flip"); } }, flight.delay + flight.duration * 0.48);
+        setFaceImage(node, flight.flipTo);
+        if (backFace.dataset.bitmap !== "1" || !backFace.style.backgroundImage.includes("image/png")) {
+          backFace.style.backgroundImage = `url("${imageFor(backSvg())}")`;
+          backFace.dataset.bitmap = cardBitmap(backSvg()) ? "1" : "0";
+        }
+        backFace.style.opacity = "1";
+        faceOf(node).style.opacity = "0";
+        node.classList.add("flipping");
+      } else {
+        setFaceImage(node, flight.html);
+        backFace.style.opacity = "0";
+        faceOf(node).style.opacity = "1";
+        node.classList.remove("flipping");
+      }
+      batch.push({ node, flight, frames: ready?.frames[index] ?? flightKeyframes(flight) });
+    });
+    // Pass 2: start the compositor animations.
+    batch.forEach(({ node, flight, frames }, index) => {
+      const pre = ready?.anims[index];
+      if (pre) {
+        for (const anim of pre) { anims.current.push(anim); anim.play(); }
+      } else {
+        const options: KeyframeAnimationOptions = { duration: flight.duration, delay: flight.delay, easing: "linear", fill: flight.holdStart ? "both" : "forwards" };
+        anims.current.push(node.animate(frames.card, options));
+        if (frames.back && frames.front) {
+          anims.current.push(backOf(node).animate(frames.back, options));
+          anims.current.push(faceOf(node).animate(frames.front, options));
+        }
+      }
+      if (frames.back && frames.front) {
+        const timer = window.setTimeout(() => { if (playing.current) playSfx("flip"); }, flight.delay + flight.duration * 0.42);
         flipTimers.current.push(timer);
       }
-      anims.current.push(node.animate(flightFrames(flight), { duration: flight.duration, delay: flight.delay, easing: "linear", fill: flight.holdStart ? "both" : "forwards" }));
     });
   };
 
-  useImperativeHandle(handle, () => ({ play, clear }), []);
+  // Pre-compute the dense keyframes for an upcoming flight, a few cards per idle slice,
+  // so the frame that launches the deal only has to hand them to the compositor.
+  const prepare = (flights: Flight[]) => {
+    if (playing.current) return;
+    const sig = flightSig(flights);
+    if (prepared.current?.sig === sig) return;
+    ensure(flights.length);
+    for (const list of preparedAnims.current) for (const anim of list) anim.cancel();
+    preparedAnims.current = [];
+    const frames: (ReturnType<typeof flightKeyframes> | undefined)[] = [];
+    const anims: (Animation[] | undefined)[] = [];
+    prepared.current = { sig, frames, anims, flights };
+    let index = 0;
+    const idle = (window as Window & { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback;
+    const step = () => {
+      if (prepared.current?.sig !== sig || playing.current) return;
+      const end = Math.min(flights.length, index + 3);
+      for (; index < end; index++) {
+        const flight = flights[index];
+        const node = nodes.current[index];
+        const kf = flightKeyframes(flight);
+        frames[index] = kf;
+        if (!node) continue;
+        // Build the compositor animations now and hold them paused; launching only calls play().
+        const options: KeyframeAnimationOptions = { duration: flight.duration, delay: flight.delay, easing: "linear", fill: flight.holdStart ? "both" : "forwards" };
+        const made = [node.animate(kf.card, options)];
+        if (kf.back && kf.front) {
+          made.push(backOf(node).animate(kf.back, options), faceOf(node).animate(kf.front, options));
+        }
+        for (const anim of made) anim.pause();
+        anims[index] = made;
+        preparedAnims.current.push(made);
+      }
+      if (index < flights.length) schedule();
+    };
+    const schedule = () => {
+      if (idle) idle(step, { timeout: 120 });
+      else window.setTimeout(step, 0);
+    };
+    schedule();
+  };
+
+  // Make sure every pooled node exists and has been painted once (layer + bitmap decoded)
+  // before it is needed, spread over idle time.
+  const warmPool = (count: number) => {
+    ensure(count);
+    const back = backSvg();
+    nodes.current.forEach((node, index) => {
+      if (node.dataset.warmed === "1") return;
+      node.dataset.warmed = "1";
+      const timer = window.setTimeout(() => {
+        if (playing.current) { node.dataset.warmed = ""; return; }
+        const face = faceOf(node);
+        if (cardBitmap(back)) {
+          face.style.backgroundImage = `url("${cardBitmap(back)}")`;
+          node.dataset.html = back;
+          node.dataset.bitmap = "1";
+        }
+        node.style.visibility = "visible";
+        node.style.opacity = "0.01";
+        const hide = window.setTimeout(() => {
+          if (playing.current) return;
+          node.style.opacity = "1";
+          park(node);
+        }, 90);
+        warmTimers.current.push(hide);
+      }, 40 + index * 30);
+      warmTimers.current.push(timer);
+    });
+  };
+
+  useImperativeHandle(handle, () => ({ play, clear, prepare, warmPool }), []);
 
   useLayoutEffect(() => {
     warmBackImage();
-    ensure(16);
+    prepareCardBitmap(backSvg());
+    ensure(POOL);
     for (const node of nodes.current) {
       node.style.display = "block";
       node.style.visibility = "visible";
       node.style.willChange = "transform, opacity";
-      node.style.transform = "translate(-240px, -240px)";
+      node.style.transform = "translate3d(-240px, -240px, 0)";
     }
     let cancelled = false;
     const warmFace = cardSvg({ id: "warm-face", color: "red", rank: "5" });
-    if (nodes.current[0]) {
-      nodes.current[0].style.backgroundImage = `url("${svgUrl(warmFace)}")`;
-      nodes.current[0].dataset.html = warmFace;
-    }
+    prepareCardBitmap(warmFace);
+    if (nodes.current[0]) setFaceImage(nodes.current[0], warmFace);
+    const refreshBitmaps = (tries: number) => {
+      if (cancelled) return;
+      const back = backSvg();
+      const ready = Boolean(cardBitmap(back));
+      if (ready && !playing.current) {
+        for (const node of nodes.current) {
+          const backFace = backOf(node);
+          if (backFace.dataset.bitmap !== "1") {
+            backFace.style.backgroundImage = `url("${cardBitmap(back)}")`;
+            backFace.dataset.bitmap = "1";
+          }
+          if (node.dataset.html) setFaceImage(node, node.dataset.html);
+        }
+        return;
+      }
+      if (tries < 40) window.setTimeout(() => refreshBitmaps(tries + 1), 150);
+    };
+    window.setTimeout(() => refreshBitmaps(0), 150);
     warmFrame.current = requestAnimationFrame(() => {
       warmFrame.current = requestAnimationFrame(() => {
         warmFrame.current = 0;
         if (cancelled || playing.current) return;
-        if (nodes.current[0]) {
-          nodes.current[0].style.backgroundImage = `url("${backUrl()}")`;
-          nodes.current[0].dataset.html = backSvg();
-        }
+        if (nodes.current[0]) setFaceImage(nodes.current[0], backSvg());
         for (const node of nodes.current) park(node);
       });
     });
@@ -342,8 +579,8 @@ function hashSpin(id: string, salt: number) {
   return n;
 }
 
-function CardFace({ card, back, className, style }: { card?: Card; back?: boolean; className?: string; style?: CSSProperties }) {
-  return <div className={`card ${className ?? ""}`} style={style} dangerouslySetInnerHTML={{ __html: back || !card ? backSvg() : cardSvg(card) }} />;
+function CardFace({ card, back, className, style, hiddenTop }: { card?: Card; back?: boolean; className?: string; style?: CSSProperties; hiddenTop?: boolean }) {
+  return <div className={`card ${className ?? ""}`} data-hidetop={hiddenTop ? "1" : undefined} style={style} dangerouslySetInnerHTML={{ __html: back || !card ? backSvg() : cardSvg(card) }} />;
 }
 
 function AvatarFace({ icon, name, color, size, eager }: { icon?: string | null; name: string; color: string; size: number; eager?: boolean }) {
@@ -494,6 +731,9 @@ export function GameApp() {
   const dealtKey = useRef("");
   const dealRounds = useRef(1);
   const flightGen = useRef(0);
+  // Landed flight clones stay parked on their targets until React has committed the
+  // matching state, so the real cards are painted underneath before the clones go away.
+  const heldClones = useRef(false);
   const resumeTried = useRef(false);
   const lastTurn = useRef("");
   const tablePoll = useRef({ stop: false, inflight: Promise.resolve() });
@@ -822,11 +1062,11 @@ export function GameApp() {
           });
         }
         window.setTimeout(() => {
-          setPileFlash(true);
-          setPileBump(true);
+          pileFx("flash", true);
+          pileFx("bump", true);
           if (!quiet) { playSfx("dump"); vibrate("land"); }
-          window.setTimeout(() => setPileFlash(false), motionMs(260));
-          window.setTimeout(() => setPileBump(false), motionMs(280));
+          window.setTimeout(() => pileFx("flash", false), motionMs(260));
+          window.setTimeout(() => pileFx("bump", false), motionMs(280));
         }, landed);
         window.setTimeout(() => setPileGlow(true), landed);
         window.setTimeout(() => setPileGlow(false), motionMs(2400));
@@ -1117,14 +1357,85 @@ export function GameApp() {
     return cur.code === data.code && cur.version === data.version && cur.events.at(-1)?.id === data.events.at(-1)?.id && cur.status === data.status && cur.seats.map((seat) => `${seat.id}:${seat.connected}`).join() === data.seats.map((seat) => `${seat.id}:${seat.connected}`).join() && cur.rematchVotes.join() === data.rematchVotes.join();
   }
 
-  function markBusy(on: boolean) {
+  function markBusy(on: boolean, render = true) {
     busyRef.current = on;
-    setBusy(on);
+    if (render) setBusy(on);
     document.querySelector("[data-testid=hand]")?.setAttribute("data-busy", on ? "1" : "0");
+  }
+
+  // Non-visual React state that belongs to a flight is applied after the flight has
+  // settled, in idle time, so its render never lands on a moving card.
+  const deferredSync = useRef<(() => void)[]>([]);
+  const deferredHandle = useRef<{ idle?: number; timer?: number } | null>(null);
+  function runDeferredSync() {
+    const pending = deferredSync.current;
+    deferredSync.current = [];
+    if (deferredHandle.current) {
+      const h = deferredHandle.current;
+      const ric = (window as Window & { cancelIdleCallback?: (id: number) => void }).cancelIdleCallback;
+      if (h.idle !== undefined && ric) ric(h.idle);
+      if (h.timer !== undefined) window.clearTimeout(h.timer);
+      deferredHandle.current = null;
+    }
+    for (const fn of pending) fn();
+  }
+  function deferSync(fn: () => void, schedule = true) {
+    deferredSync.current.push(fn);
+    if (!schedule || deferredHandle.current) return;
+    const run = () => { deferredHandle.current = null; runDeferredSync(); };
+    const ric = (window as Window & { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback;
+    deferredHandle.current = ric ? { idle: ric(run, { timeout: 600 }) } : { timer: window.setTimeout(run, 120) };
+  }
+
+  // Visual landing without React: reveal the real cards underneath the flight clones by
+  // writing the same inline opacity / classes React will commit later.
+  function revealLanded(deal: boolean) {
+    if (deal) {
+      document.querySelectorAll<HTMLElement>("[data-testid=hand]").forEach((hand) => { hand.classList.remove("dealing"); delete hand.dataset.flightHide; });
+      document.querySelectorAll<HTMLElement>("[data-testid=hand] .card").forEach((card) => { card.style.opacity = "1"; });
+      document.querySelectorAll<HTMLElement>(".oppfan").forEach((fan) => { fan.classList.remove("dealing"); delete fan.dataset.flightHide; });
+    }
+    document.querySelectorAll<HTMLElement>("[data-testid=hand] .card").forEach((card) => {
+      if (card.dataset.flightIncoming === "1") { card.style.opacity = "1"; delete card.dataset.flightIncoming; }
+    });
+    document.querySelectorAll<HTMLElement>(".discard .disc").forEach((disc) => {
+      if (disc.dataset.flightHide === "1") { disc.style.opacity = disc.classList.contains("under") ? "0.95" : "1"; delete disc.dataset.flightHide; }
+    });
+  }
+  // Landing for plays/draws: drop the animation-owned hide flags (React never wrote
+  // them during the flight, so its inline opacity is the resting value) without any
+  // other DOM writes; the landed clones stay on top until the deferred commit.
+  function releaseFlightHides() {
+    document.querySelectorAll<HTMLElement>("[data-testid=hand] .card[data-flight-incoming]").forEach((card) => {
+      delete card.dataset.flightIncoming;
+      // React did not hide this card itself, so put back the inline opacity we overwrote.
+      if (card.dataset.incoming !== "1") card.style.opacity = "1";
+    });
+    document.querySelectorAll<HTMLElement>(".discard .disc[data-flight-hide]").forEach((disc) => {
+      delete disc.dataset.flightHide;
+      if (disc.dataset.hidetop !== "1") disc.style.opacity = disc.classList.contains("under") ? "0.95" : "1";
+    });
+  }
+
+  function hideForFlight(deal: boolean, drawnIds: string[], hideTop: boolean) {
+    if (deal) {
+      document.querySelectorAll<HTMLElement>("[data-testid=hand]").forEach((hand) => { hand.classList.add("dealing"); hand.dataset.flightHide = "1"; });
+      document.querySelectorAll<HTMLElement>(".oppfan").forEach((fan) => { fan.classList.add("dealing"); fan.dataset.flightHide = "1"; });
+    }
+    if (drawnIds.length) {
+      for (const id of drawnIds) {
+        const card = document.querySelector<HTMLElement>(`[data-testid=hand] [data-card-id="${CSS.escape(id)}"]`);
+        if (card) { card.style.opacity = "0"; card.dataset.flightIncoming = "1"; }
+      }
+    }
+    if (hideTop) {
+      document.querySelectorAll<HTMLElement>(".discard .disc").forEach((disc) => { disc.style.opacity = "0"; disc.dataset.flightHide = "1"; });
+    }
   }
 
   function flushQueued() {
     if (flyingRef.current) return;
+    runDeferredSync();
     if (optimistic.current && !queuedTable.current) return;
     const next = queuedTable.current;
     queuedTable.current = null;
@@ -1137,12 +1448,19 @@ export function GameApp() {
   }
 
   function beginFlights(next: Flight[], deal: boolean, drawnIds: string[], hideTop: boolean, duration: number, count: number) {
+    runDeferredSync();
+    heldClones.current = false;
     flightRef.current?.play(next);
-    setDealing(deal);
-    setIncoming((cur) => (cur.length === 0 && drawnIds.length === 0 ? cur : drawnIds));
-    setHideDiscard(hideTop);
-    markBusy(true);
+    // Visual changes now, straight to the DOM; the matching React state follows once settled.
+    hideForFlight(deal, drawnIds, hideTop);
+    markBusy(true, false);
     flyingRef.current = true;
+    deferSync(() => {
+      setDealing(deal);
+      setIncoming((cur) => (cur.length === 0 && drawnIds.length === 0 ? cur : drawnIds));
+      setHideDiscard(hideTop);
+      setBusy(true);
+    }, false);
     const gen = flightGen.current + 1;
     flightGen.current = gen;
     const dumpTail = next.reduce((longest, flight) =>
@@ -1163,10 +1481,19 @@ export function GameApp() {
     const release = () => {
       if (released) return;
       released = true;
-      setIncoming([]);
-      setHideDiscard(false);
+      // Deal: the dealt cards must show under the clones. Plays/draws: the landed clones
+      // already show the final card, so leave the DOM alone until the deferred commit.
+      if (deal) revealLanded(true);
+      else releaseFlightHides();
       flyingRef.current = false;
-      flushQueued();
+      // Input is free from here (busyRef); the React bookkeeping waits for idle time.
+      busyRef.current = false;
+      document.querySelector("[data-testid=hand]")?.setAttribute("data-busy", "0");
+      deferSync(() => {
+        setIncoming([]);
+        setHideDiscard(false);
+        flushQueued();
+      });
     };
     const wait = (now: number) => {
       if (flightGen.current !== gen) return;
@@ -1176,56 +1503,73 @@ export function GameApp() {
         requestAnimationFrame(wait);
         return;
       }
-      flightRef.current?.clear();
-      setDealing(false);
       release();
+      deferSync(() => setDealing(false));
+      // Everything is at rest now: commit the queued React bookkeeping in idle time,
+      // then drop the (stationary) flight clones once that commit has painted.
+      heldClones.current = true;
+      deferSync(() => undefined);
+      const holdGen = flightGen.current;
+      window.setTimeout(() => {
+        if (heldClones.current && flightGen.current === holdGen && !flyingRef.current) {
+          runDeferredSync();
+          heldClones.current = false;
+          requestAnimationFrame(() => { if (!flyingRef.current) flightRef.current?.clear(); });
+        }
+      }, 900);
     };
     requestAnimationFrame(wait);
+  }
+
+  function buildDealFlights(): { next: Flight[]; rounds: number; sorted: Card[] } | null {
+    if (!game || !table || !player) return null;
+    const sorted = sortHand(game.hand);
+      if (!sorted.length) return null;
+      const portraitNow = window.innerHeight > window.innerWidth;
+      const boardNow = boardMetrics(portraitNow);
+      const layoutNow = handLayout(sorted.length, portraitNow);
+      const next: Flight[] = [];
+      const dealTargets: { key: string; x: number; y: number; rot: number; seatOrder: number; index: number }[] = [];
+      sorted.forEach((card, index) => {
+        const spot = handSpot(layoutNow, index, sorted.length);
+        dealTargets.push({ key: "deal-" + card.id, x: spot.x, y: spot.y, rot: spot.rot, seatOrder: 0, index });
+      });
+      opponents.forEach((seat, seatIndex) => {
+        const count = game.players.find((person) => person.id === seat.id)?.cardCount ?? 7;
+        const spot = seatSpot(Math.max(1, opponents.length), seatIndex, portraitNow);
+        const target = portraitNow ? { left: spot.left - 20, top: spot.top + 96 } : landscapeOpponentFan(Math.max(1, opponents.length), seatIndex);
+        for (let index = 0; index < Math.min(count, 7); index += 1) {
+          dealTargets.push({ key: "deal-" + seat.id + "-" + index, x: target.left, y: target.top, rot: (index - 3) * 3, seatOrder: seatIndex + 1, index });
+        }
+      });
+      const rounds = Math.max(sorted.length, ...opponents.map((seat) => Math.min(game.players.find((person) => person.id === seat.id)?.cardCount ?? 7, 7)));
+      const seatsAround = opponents.length + 1;
+      dealTargets.forEach((target) => {
+        next.push({
+          key: target.key,
+          html: backSvg(),
+          x: boardNow.deckX,
+          y: boardNow.deckY,
+          dx: target.x - boardNow.deckX,
+          dy: target.y - boardNow.deckY,
+          rot: target.rot,
+          delay: motionMs(T.dealStep) * (target.index * seatsAround + target.seatOrder),
+          duration: motionMs(T.deal),
+          kind: "deal",
+        });
+      });
+    return { next, rounds: rounds * seatsAround, sorted };
   }
 
   function launchDeal() {
     if (!game || !table || !player) return;
     if (table.status !== "playing" || dealtKey.current === table.code) return;
     if (game.readyAt && game.readyAt > Date.now()) return;
-    const sorted = sortHand(game.hand);
-    if (!sorted.length) return;
-    const duration = motionMs(380);
-    const portraitNow = window.innerHeight > window.innerWidth;
-    const boardNow = boardMetrics(portraitNow);
-    const layoutNow = handLayout(sorted.length, portraitNow);
-    const next: Flight[] = [];
+    const built = buildDealFlights();
+    if (!built || !built.sorted.length) return;
     dealtKey.current = table.code;
-    const dealTargets: { key: string; x: number; y: number; rot: number; seatOrder: number; index: number }[] = [];
-    sorted.forEach((card, index) => {
-      const spot = handSpot(layoutNow, index, sorted.length);
-      dealTargets.push({ key: "deal-" + card.id, x: spot.x, y: spot.y, rot: spot.rot, seatOrder: 0, index });
-    });
-    opponents.forEach((seat, seatIndex) => {
-      const count = game.players.find((person) => person.id === seat.id)?.cardCount ?? 7;
-      const spot = seatSpot(Math.max(1, opponents.length), seatIndex, portraitNow);
-      const target = portraitNow ? { left: spot.left - 20, top: spot.top + 96 } : landscapeOpponentFan(Math.max(1, opponents.length), seatIndex);
-      for (let index = 0; index < Math.min(count, 7); index += 1) {
-        dealTargets.push({ key: "deal-" + seat.id + "-" + index, x: target.left, y: target.top, rot: (index - 3) * 3, seatOrder: seatIndex + 1, index });
-      }
-    });
-    const rounds = Math.max(sorted.length, ...opponents.map((seat) => Math.min(game.players.find((person) => person.id === seat.id)?.cardCount ?? 7, 7)));
-    const seatsAround = opponents.length + 1;
-    dealTargets.forEach((target) => {
-      next.push({
-        key: target.key,
-        html: backSvg(),
-        x: boardNow.deckX,
-        y: boardNow.deckY,
-        dx: target.x - boardNow.deckX,
-        dy: target.y - boardNow.deckY,
-        rot: target.rot,
-        delay: motionMs(T.dealStep) * (target.index * seatsAround + target.seatOrder),
-        duration: motionMs(T.deal),
-        kind: "deal",
-      });
-    });
-    dealRounds.current = rounds * seatsAround;
-    beginFlights(next, true, [], false, duration, sorted.length);
+    dealRounds.current = built.rounds;
+    beginFlights(built.next, true, [], false, motionMs(380), built.sorted.length);
     requestAnimationFrame(() => playSfx("deal"));
   }
   dealKick.current = launchDeal;
@@ -1288,10 +1632,21 @@ export function GameApp() {
     }
   }
 
+  // Pile bump/flash are visual only: toggle them straight on the DOM at landing so no
+  // React render lands while the card is settling; React state catches up in idle time.
+  function pileFx(name: "bump" | "flash", on: boolean) {
+    const pile = document.querySelector<HTMLElement>(".discard");
+    if (pile) {
+      if (on) pile.dataset[name] = "1";
+      else delete pile.dataset[name];
+    }
+    deferSync(() => (name === "bump" ? setPileBump(on) : setPileFlash(on)), false);
+  }
+
   function burstAt(x: number, y: number) {
     fxRef.current?.burst(x, y);
-    setPileBump(true);
-    window.setTimeout(() => setPileBump(false), motionMs(280));
+    pileFx("bump", true);
+    window.setTimeout(() => pileFx("bump", false), motionMs(280));
   }
 
   function playGroup(card: Card) {
@@ -1364,12 +1719,12 @@ export function GameApp() {
         window.setTimeout(() => playSfx("cascade"), motionMs(T.dumpStep) * order + motionMs(T.dumpCard) * 0.72);
       });
       window.setTimeout(() => {
-        setPileFlash(true);
-        setPileBump(true);
+        pileFx("flash", true);
+        pileFx("bump", true);
         playSfx("dump");
         vibrate("land");
-        window.setTimeout(() => setPileFlash(false), motionMs(260));
-        window.setTimeout(() => setPileBump(false), motionMs(280));
+        window.setTimeout(() => pileFx("flash", false), motionMs(260));
+        window.setTimeout(() => pileFx("bump", false), motionMs(280));
       }, landed);
       window.setTimeout(() => setPileGlow(true), landed);
       window.setTimeout(() => setPileGlow(false), motionMs(2400));
@@ -1520,14 +1875,42 @@ export function GameApp() {
     if (!game?.readyAt) return;
     const wait = Math.max(0, game.readyAt - Date.now());
     const id = window.setTimeout(() => {
-      setIntroTick((value) => value + 1);
-      setFlipStarter(true);
-      window.setTimeout(() => setFlipStarter(false), motionMs(420));
-      requestAnimationFrame(() => dealKick.current?.());
+      // Commit the countdown-end render now, so the deal launch frame starts from clean layout.
+      flushSync(() => {
+        setIntroTick((value) => value + 1);
+        setFlipStarter(true);
+      });
+      // The starter flip ends on its own; drop the class straight from the DOM so no
+      // React render lands in the middle of the deal.
+      window.setTimeout(() => {
+        document.querySelector(".discard.flipin")?.classList.remove("flipin");
+        deferSync(() => setFlipStarter(false));
+        window.setTimeout(() => { if (!flyingRef.current) runDeferredSync(); }, 6000);
+      }, motionMs(420));
+      // Let the countdown-end render commit and paint first, then launch the deal on its own frame.
+      requestAnimationFrame(() => () => dealKick.current?.());
     }, wait + 30);
     return () => window.clearTimeout(id);
   }, [game?.readyAt]);
+  useLayoutEffect(() => {
+    if (!heldClones.current || flyingRef.current || deferredSync.current.length) return;
+    heldClones.current = false;
+    requestAnimationFrame(() => {
+      if (!flyingRef.current && !heldClones.current) flightRef.current?.clear();
+    });
+  });
   const counting = Boolean(game?.readyAt && game.readyAt > Date.now());
+  // During the countdown, build the deal's flight nodes and keyframes ahead of time.
+  useEffect(() => {
+    if (!counting || screen !== "table") return;
+    const id = window.setTimeout(() => {
+      flightRef.current?.warmPool(POOL);
+      const built = buildDealFlights();
+      if (built && built.next.length) flightRef.current?.prepare(built.next);
+    }, 250);
+    return () => window.clearTimeout(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [counting, screen, game?.seq]);
   const openingDeal = Boolean(game && table?.status === "playing" && (counting || dealtKey.current !== table.code));
   useLayoutEffect(() => {
     const hand = document.querySelector("[data-testid=hand]");
@@ -1537,7 +1920,7 @@ export function GameApp() {
   }, [counting, busy, dealing, screen]);
   const hand = useMemo(() => sortHand((game?.hand ?? []).filter((card) => !hiddenIds.includes(card.id))), [game?.hand, hiddenIds]);
   useEffect(() => {
-    if (hand.length) warmCardImages(hand);
+    if (hand.length) { warmCardImages(hand); warmCardBitmaps(hand); }
   }, [hand]);
   useEffect(() => {
     if (!table) return;
@@ -1829,9 +2212,9 @@ export function GameApp() {
                   const rot = (spin % 36) - 18;
                   const left = 16 + (spin % 17) - 8;
                   const top = 8 + ((spin >> 3) % 15) - 7;
-                  return <CardFace key={index} back className="disc under" style={{ width: portrait ? 72 : 58, height: portrait ? 104 : 84, left, top, transform: `rotate(${rot}deg)`, opacity: hideDiscard || counting ? 0 : 0.95, zIndex: index }} />;
+                  return <CardFace key={index} back className="disc under" hiddenTop={hideDiscard || counting} style={{ width: portrait ? 72 : 58, height: portrait ? 104 : 84, left, top, transform: `rotate(${rot}deg)`, opacity: hideDiscard || counting ? 0 : 0.95, zIndex: index }} />;
                 })}
-                <CardFace card={game.discardTop} className="disc" style={{ width: portrait ? 80 : 64, height: portrait ? 116 : 93, left: portrait ? 30 : 26, top: 6, transform: `rotate(${(hashSpin(game.discardTop.id, 9) % 22) - 11}deg)`, opacity: hideDiscard || counting ? 0 : 1, zIndex: 6 }} />
+                <CardFace card={game.discardTop} className="disc" hiddenTop={hideDiscard || counting} style={{ width: portrait ? 80 : 64, height: portrait ? 116 : 93, left: portrait ? 30 : 26, top: 6, transform: `rotate(${(hashSpin(game.discardTop.id, 9) % 22) - 11}deg)`, opacity: hideDiscard || counting ? 0 : 1, zIndex: 6 }} />
               </div>
               {counting && <ShuffleIntro portrait={portrait} />}
               {counting && <Countdown readyAt={game.readyAt} />}
@@ -2141,6 +2524,7 @@ const HandFan = memo(function HandFan({
             data-card-id={card.id}
             data-playable={playable ? "1" : "0"}
             data-drawn={drawn ? "1" : "0"}
+            data-incoming={incoming.includes(card.id) ? "1" : undefined}
             data-x={spot.x}
             data-y={top}
             className={`card ${playable ? "playable" : ""} ${drawn ? "drawn" : ""} ${dim ? "dimmed" : ""} ${playable && !mine ? "jump" : ""} ${lift === card.id ? "lift" : ""}`}
