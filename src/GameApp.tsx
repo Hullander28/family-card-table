@@ -63,40 +63,118 @@ type Flight = {
   order?: number;
   layer?: number;
   holdStart?: boolean;
+  /** Face-down card that flips over mid-flight (opponent plays). */
+  flipTo?: string;
+  kind?: "deal" | "draw" | "play" | "opp" | "dump" | "lead";
 };
 
-function motionMs(base: number) {
-  return typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 80 : base;
+export type AnimSpeed = "relaxed" | "normal" | "fast";
+const SPEED_KEY = "cardtable-anim-speed";
+const SPEED_FACTOR: Record<AnimSpeed, number> = { relaxed: 1, normal: 0.76, fast: 0.55 };
+function readAnimSpeed(): AnimSpeed {
+  try {
+    const saved = localStorage.getItem(SPEED_KEY);
+    if (saved === "relaxed" || saved === "normal" || saved === "fast") return saved;
+  } catch { /* storage unavailable */ }
+  return "relaxed";
 }
+let animSpeed: AnimSpeed = typeof window === "undefined" ? "relaxed" : readAnimSpeed();
+function reducedMotion() {
+  return typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+function motionMs(base: number) {
+  if (reducedMotion()) return Math.min(80, Math.round(base * 0.2));
+  return Math.round(base * SPEED_FACTOR[animSpeed]);
+}
+
+/** Base (relaxed) durations in ms. */
+const T = {
+  deal: 500,
+  dealStep: 85,
+  play: 560,
+  opp: 620,
+  draw: 560,
+  drawStep: 90,
+  oppDraw: 540,
+  dumpCard: 620,
+  dumpStep: 170,
+  lead: 560,
+  leadSolo: 540,
+};
 
 function flightFrames(flight: Flight) {
   const order = flight.order ?? 0;
-  const flyAt = Math.min(0.58, 0.3 + order * 0.08);
   const ox = flight.x;
   const oy = flight.y;
-  const at = (dx: number, dy: number, rot: number, scale: number) => `translate(${ox + dx}px, ${oy + dy}px) rotate(${rot}deg) scale(${scale})`;
+  const kind = flight.kind;
+  const at = (dx: number, dy: number, rot: number, scale: number, extra = "") =>
+    "translate(" + (ox + dx) + "px, " + (oy + dy) + "px) rotate(" + rot + "deg) scale(" + scale + ")" + extra;
+  const easeOut = "cubic-bezier(.2,.75,.25,1)";
+  const easeIn = "cubic-bezier(.45,.05,.7,.4)";
+  const dist = Math.hypot(flight.dx, flight.dy) || 1;
+  const bend = Math.min(70, Math.max(26, dist * 0.22));
+  let nx = -flight.dy / dist;
+  let ny = flight.dx / dist;
+  if (ny > 0) { nx = -nx; ny = -ny; }
+  const spin = flight.rot + (flight.rot >= 0 ? 14 : -14);
+
   if (flight.lift) {
+    const flyAt = Math.min(0.5, 0.22 + order * 0.05);
     return [
-      { transform: at(0, 0, 0, 1), opacity: 1, offset: 0 },
-      { transform: at(0, -28, 0, 1.06), opacity: 1, offset: 0.16 },
-      { transform: at(0, -28, 0, 1.06), opacity: 1, offset: flyAt },
-      { transform: at(flight.dx * 0.5, flight.dy * 0.38 - 34, flight.rot * 0.55, 1.1), opacity: 1, offset: Math.min(0.84, flyAt + 0.32) },
-      { transform: at(flight.dx, flight.dy, flight.rot, 0.92), opacity: 1, offset: 0.94 },
+      { transform: at(0, 0, 0, 1), offset: 0, easing: easeOut },
+      { transform: at(0, -30, -4, 1.07), offset: 0.18, easing: "linear" },
+      { transform: at(0, -30, -4, 1.07), offset: flyAt, easing: easeIn },
+      { transform: at(flight.dx * 0.5 + nx * bend * 0.6, flight.dy * 0.4 + ny * bend * 0.6 - 26, spin * 0.6, 1.12, " rotateX(14deg)"), offset: Math.min(0.8, flyAt + 0.34), easing: easeOut },
+      { transform: at(flight.dx, flight.dy, flight.rot, 0.94), offset: 0.9, easing: easeOut },
+      { transform: at(flight.dx, flight.dy - 5, flight.rot, 1.02), offset: 0.95, easing: easeOut },
+      { transform: at(flight.dx, flight.dy, flight.rot, 1), offset: 1 },
+    ];
+  }
+  if (kind === "lead") {
+    return [
+      { transform: at(0, 0, 0, 1.02), offset: 0, easing: easeOut },
+      { transform: at(flight.dx * 0.35 + nx * bend, flight.dy * 0.3 + ny * bend - 40, flight.rot * 0.4 - 18, 1.22, " rotateX(18deg)"), offset: 0.42, easing: "cubic-bezier(.4,.1,.6,.9)" },
+      { transform: at(flight.dx * 0.8, flight.dy * 0.78 - 18, flight.rot + 10, 1.12), offset: 0.74, easing: easeIn },
+      { transform: at(flight.dx, flight.dy, flight.rot, 0.9), offset: 0.86, easing: easeOut },
+      { transform: at(flight.dx, flight.dy - 9, flight.rot, 1.06), offset: 0.93, easing: easeOut },
+      { transform: at(flight.dx, flight.dy, flight.rot, 1), offset: 1 },
+    ];
+  }
+  if (kind === "draw") {
+    return [
+      { transform: at(0, 0, -8, 0.9), opacity: 1, offset: 0, easing: easeOut },
+      { transform: at(flight.dx * 0.3 + nx * bend * 0.5, flight.dy * 0.22 + ny * bend * 0.5 - 18, -14, 1.08, " rotateY(70deg)"), opacity: 1, offset: 0.34, easing: "linear" },
+      { transform: at(flight.dx * 0.62 + nx * bend * 0.3, flight.dy * 0.55, flight.rot * 0.4 - 6, 1.1), opacity: 1, offset: 0.62, easing: easeOut },
+      { transform: at(flight.dx, flight.dy - 10, flight.rot - 3, 1.03), opacity: 1, offset: 0.86, easing: easeOut },
+      { transform: at(flight.dx, flight.dy + 2, flight.rot, 0.99), opacity: 1, offset: 0.94, easing: easeOut },
       { transform: at(flight.dx, flight.dy, flight.rot, 1), opacity: 1, offset: 1 },
     ];
   }
-  if (flight.slam) {
+  if (kind === "deal") {
     return [
-      { transform: at(0, 0, 0, 1.08), opacity: 1 },
-      { transform: at(flight.dx * 0.55, flight.dy * 0.42 - 28, flight.rot * 0.7, 1.12), opacity: 1, offset: 0.62 },
-      { transform: at(flight.dx, flight.dy, flight.rot, 0.92), opacity: 1, offset: 0.86 },
-      { transform: at(flight.dx, flight.dy, flight.rot, 1), opacity: 1 },
+      { transform: at(0, 0, -10, 0.86), opacity: 1, offset: 0, easing: easeOut },
+      { transform: at(flight.dx * 0.5 + nx * bend * 0.7, flight.dy * 0.45 + ny * bend * 0.7, spin * 0.5, 1.02, " rotateX(10deg)"), opacity: 1, offset: 0.55, easing: easeOut },
+      { transform: at(flight.dx, flight.dy - 4, flight.rot, 1.02), opacity: 1, offset: 0.88, easing: easeOut },
+      { transform: at(flight.dx, flight.dy, flight.rot, 1), opacity: 1, offset: 1 },
+    ];
+  }
+  if (flight.slam || kind === "play" || kind === "opp") {
+    const flip = Boolean(flight.flipTo);
+    return [
+      { transform: at(0, 0, flip ? 0 : -4, 1.04), offset: 0, easing: easeOut },
+      { transform: at(flight.dx * 0.5 + nx * bend, flight.dy * 0.42 + ny * bend - 16, spin * 0.55, 1.14, flip ? " rotateY(88deg)" : " rotateX(16deg)"), offset: 0.5, easing: easeIn },
+      { transform: at(flight.dx * 0.86 + nx * bend * 0.25, flight.dy * 0.84 + ny * bend * 0.25, flight.rot * 0.9, 1.06, flip ? " rotateY(20deg)" : ""), offset: 0.78, easing: easeIn },
+      { transform: at(flight.dx, flight.dy, flight.rot, 0.93), offset: 0.88, easing: easeOut },
+      { transform: at(flight.dx, flight.dy - 6, flight.rot, 1.03), offset: 0.94, easing: easeOut },
+      { transform: at(flight.dx, flight.dy, flight.rot, 1), offset: 1 },
     ];
   }
   return [
-    { transform: at(0, 0, 0, 0.84), opacity: flight.faceAtEnd ? 0.2 : 0.15 },
-    { transform: at(flight.dx * 0.42 + (flight.arcX ?? -36), flight.dy * 0.38 + (flight.arcY ?? -48), flight.rot * 0.55, 1.05), opacity: 1, offset: 0.52 },
-    { transform: at(flight.dx, flight.dy, flight.rot, 1), opacity: 1 },
+    { transform: at(0, 0, 0, 0.88), opacity: flight.faceAtEnd ? 0.4 : 0.3, offset: 0, easing: easeOut },
+    { transform: at(flight.dx * 0.45 + nx * bend * 0.8, flight.dy * 0.4 + ny * bend * 0.8, spin * 0.5, 1.06), opacity: 1, offset: 0.55, easing: easeOut },
+    { transform: at(flight.dx, flight.dy - 4, flight.rot, 1.02), opacity: 1, offset: 0.9, easing: easeOut },
+    { transform: at(flight.dx, flight.dy, flight.rot, 1), opacity: 1, offset: 1 },
   ];
 }
 
@@ -111,6 +189,7 @@ const FlightLayer = memo(forwardRef<FlightHandle>(function FlightLayer(_, handle
   const anims = useRef<Animation[]>([]);
   const playing = useRef(false);
   const warmFrame = useRef(0);
+  const flipTimers = useRef<number[]>([]);
 
   const ensure = (count: number) => {
     const root = ref.current;
@@ -139,6 +218,8 @@ const FlightLayer = memo(forwardRef<FlightHandle>(function FlightLayer(_, handle
 
   const clear = () => {
     playing.current = false;
+    for (const timer of flipTimers.current) window.clearTimeout(timer);
+    flipTimers.current = [];
     for (const anim of anims.current) anim.cancel();
     anims.current = [];
     for (const node of nodes.current) park(node);
@@ -153,6 +234,8 @@ const FlightLayer = memo(forwardRef<FlightHandle>(function FlightLayer(_, handle
     }
     for (const anim of anims.current) anim.cancel();
     anims.current = [];
+    for (const timer of flipTimers.current) window.clearTimeout(timer);
+    flipTimers.current = [];
     nodes.current.forEach((node, index) => {
       const flight = flights[index];
       if (!flight) {
@@ -164,13 +247,27 @@ const FlightLayer = memo(forwardRef<FlightHandle>(function FlightLayer(_, handle
       node.style.willChange = "transform, opacity";
       node.style.transform = `translate(${flight.x}px, ${flight.y}px)`;
       node.style.zIndex = flight.layer === undefined ? "" : String(flight.layer);
+      node.classList.toggle("shadowed", flight.kind !== "deal");
       if (node.dataset.html !== flight.html) {
         node.classList.add("back");
         node.replaceChildren();
         node.style.backgroundImage = `url("${flight.html === backSvg() ? backUrl() : svgUrl(flight.html)}")`;
         node.dataset.html = flight.html;
       }
-      anims.current.push(node.animate(flightFrames(flight), { duration: flight.duration, delay: flight.delay, easing: "cubic-bezier(.22,.8,.24,1)", fill: flight.holdStart ? "both" : "forwards" }));
+      const setFace = (html: string) => {
+        if (node.dataset.html === html) return;
+        node.classList.add("back");
+        node.replaceChildren();
+        node.style.backgroundImage = "url(" + JSON.stringify(html === backSvg() ? backUrl() : svgUrl(html)) + ")";
+        node.dataset.html = html;
+      };
+      if (flight.flipTo) {
+        setFace(backSvg());
+        const flipTo = flight.flipTo;
+        const timer = window.setTimeout(() => { if (playing.current) setFace(flipTo); }, flight.delay + flight.duration * 0.5);
+        flipTimers.current.push(timer);
+      }
+      anims.current.push(node.animate(flightFrames(flight), { duration: flight.duration, delay: flight.delay, easing: "linear", fill: flight.holdStart ? "both" : "forwards" }));
     });
   };
 
@@ -354,6 +451,9 @@ export function GameApp() {
   const [popup, setPopup] = useState("");
   const [unoBubble, setUnoBubble] = useState("");
   const [arrowSpin, setArrowSpin] = useState(false);
+  const [skipStamp, setSkipStamp] = useState("");
+  const [reshuffleFx, setReshuffleFx] = useState(false);
+  const [speed, setSpeed] = useState<AnimSpeed>(animSpeed);
   const [flipStarter, setFlipStarter] = useState(false);
   const [pileGlow, setPileGlow] = useState(false);
   const [pileFlash, setPileFlash] = useState(false);
@@ -371,6 +471,7 @@ export function GameApp() {
   const dragFrame = useRef(0);
   const prevGame = useRef<PlayerView | null>(null);
   const dealtKey = useRef("");
+  const dealRounds = useRef(1);
   const flightGen = useRef(0);
   const resumeTried = useRef(false);
   const lastTurn = useRef("");
@@ -561,10 +662,10 @@ export function GameApp() {
     if (table.status !== "playing") dealtKey.current = "";
     const before = prevGame.current;
     prevGame.current = game;
-    if (skipAnim.current) {
-      skipAnim.current = false;
-      return;
-    }
+    // Optimistic local plays already animated their flight, but table events
+    // (wild burst, reverse spin, skip stamp, UNO bubble) still need to run.
+    const quiet = skipAnim.current;
+    if (quiet) skipAnim.current = false;
     const duration = motionMs(380);
     const intro = Boolean(game.readyAt && game.readyAt > Date.now());
     const sorted = sortHand(game.hand);
@@ -578,38 +679,37 @@ export function GameApp() {
     if (table.status === "playing" && dealtKey.current !== table.code && sorted.length && !intro) {
       dealtKey.current = table.code;
       deal = true;
+      const dealTargets: { key: string; x: number; y: number; rot: number; mine: boolean; index: number }[] = [];
       sorted.forEach((card, index) => {
         const spot = handSpot(layout, index, sorted.length);
-        next.push({
-          key: `deal-${card.id}`,
-          html: backSvg(),
-          x: board.deckX,
-          y: board.deckY,
-          dx: spot.x - board.deckX,
-          dy: spot.y - board.deckY,
-          rot: spot.rot,
-          delay: motionMs(16) * index,
-          duration,
-        });
+        dealTargets.push({ key: "deal-" + card.id, x: spot.x, y: spot.y, rot: spot.rot, mine: true, index });
       });
       opponents.forEach((seat, seatIndex) => {
         const count = game.players.find((person) => person.id === seat.id)?.cardCount ?? 7;
         const spot = seatSpot(Math.max(1, opponents.length), seatIndex, portrait);
         const target = portrait ? { left: spot.left - 20, top: spot.top + 96 } : landscapeOpponentFan(Math.max(1, opponents.length), seatIndex);
         for (let index = 0; index < Math.min(count, 7); index += 1) {
-          next.push({
-            key: `deal-${seat.id}-${index}`,
-            html: backSvg(),
-            x: board.deckX,
-            y: board.deckY,
-            dx: target.left - board.deckX,
-            dy: target.top - board.deckY,
-            rot: (index - 3) * 3,
-            delay: motionMs(16) * index,
-            duration,
-          });
+          dealTargets.push({ key: "deal-" + seat.id + "-" + index, x: target.left, y: target.top, rot: (index - 3) * 3, mine: false, index });
         }
       });
+      const rounds = Math.max(sorted.length, ...opponents.map((seat) => Math.min(game.players.find((person) => person.id === seat.id)?.cardCount ?? 7, 7)));
+      const seatsAround = opponents.length + 1;
+      dealTargets.forEach((target) => {
+        const seatOrder = target.mine ? 0 : Math.max(0, opponents.findIndex((seat) => target.key.startsWith("deal-" + seat.id + "-"))) + 1;
+        next.push({
+          key: target.key,
+          html: backSvg(),
+          x: board.deckX,
+          y: board.deckY,
+          dx: target.x - board.deckX,
+          dy: target.y - board.deckY,
+          rot: target.rot,
+          delay: motionMs(T.dealStep) * (target.index * seatsAround + seatOrder),
+          duration: motionMs(T.deal),
+          kind: "deal",
+        });
+      });
+      dealRounds.current = rounds * seatsAround;
     } else if (before && before.seq !== game.seq) {
       const beforeIds = new Set(before.hand.map((card) => card.id));
       const gained = sorted.filter((card) => !beforeIds.has(card.id));
@@ -638,13 +738,14 @@ export function GameApp() {
             dx: board.discardX - from.x + (order - (dump.cards.length - 1) / 2) * 10,
             dy: board.discardY - from.y,
             rot: (order - (dump.cards.length - 1) / 2) * 12,
-            delay: 0,
+            delay: motionMs(T.dumpStep) * order,
             layer: 23,
-            duration: motionMs(980),
+            duration: motionMs(T.dumpCard),
             slam: true,
             lift: true,
             order,
             faceAtEnd: true,
+            kind: "dump",
           });
         });
         if (lead || !mine) {
@@ -656,14 +757,17 @@ export function GameApp() {
             dx: board.discardX - origin.x,
             dy: board.discardY - origin.y,
             rot: 14,
-            delay: dump.cards.length ? motionMs(980) : 0,
-            duration: motionMs(420),
+            delay: dump.cards.length ? motionMs(T.dumpStep) * (dump.cards.length - 1) + motionMs(T.dumpCard) * 0.9 : 0,
+            duration: dump.cards.length ? motionMs(T.lead) : motionMs(T.leadSolo),
             layer: 24,
             holdStart: true,
             slam: true,
+            kind: "lead",
           });
         }
-        const landed = dump.cards.length ? motionMs(980) + motionMs(340) : motionMs(340);
+        const landed = dump.cards.length
+          ? motionMs(T.dumpStep) * (dump.cards.length - 1) + motionMs(T.dumpCard) * 0.9 + motionMs(T.lead) * 0.86
+          : motionMs(T.leadSolo) * 0.86;
         window.setTimeout(() => {
           setPileFlash(true);
           setPileBump(true);
@@ -672,7 +776,7 @@ export function GameApp() {
         }, landed);
         window.setTimeout(() => setPileGlow(true), landed);
         window.setTimeout(() => setPileGlow(false), motionMs(2400));
-        playSfx("dump");
+        if (!quiet) playSfx("dump");
       } else if (lost.length) {
         const played = lost.find((card) => card.id === game.discardTop?.id) ?? lost[lost.length - 1];
         const old = sortHand(before.hand);
@@ -689,10 +793,11 @@ export function GameApp() {
           dy: board.discardY - from.y,
           rot: 18,
           delay: 0,
-          duration,
+          duration: motionMs(T.play),
           slam: true,
+          kind: "play",
         });
-        window.setTimeout(() => burstAt(board.pileCX, board.pileCY), duration);
+        window.setTimeout(() => burstAt(board.pileCX, board.pileCY), motionMs(T.play) * 0.88);
       } else if (before.discardTop?.id !== game.discardTop?.id && game.discardTop) {
         const seatIndex = Math.max(0, opponents.findIndex((seat) => seat.id === before.turnPlayerId));
         const spot = seatSpot(Math.max(1, opponents.length), seatIndex, portrait);
@@ -700,16 +805,18 @@ export function GameApp() {
         next.push({
           key: `opp-${game.seq}`,
           html: cardSvg(game.discardTop),
+          flipTo: cardSvg(game.discardTop),
           x: spot.left,
           y: spot.top,
           dx: board.discardX - spot.left,
           dy: board.discardY - spot.top,
           rot: -16,
           delay: 0,
-          duration,
+          duration: motionMs(T.opp),
           slam: true,
+          kind: "opp",
         });
-        window.setTimeout(() => burstAt(board.pileCX, board.pileCY), duration);
+        window.setTimeout(() => burstAt(board.pileCX, board.pileCY), motionMs(T.opp) * 0.88);
       }
       drawnIds = gained.map((card) => card.id);
       gained.forEach((card, order) => {
@@ -723,8 +830,9 @@ export function GameApp() {
           dx: spot.x - board.deckX,
           dy: spot.y - board.deckY,
           rot: spot.rot,
-          delay: motionMs(24) * order,
-          duration,
+          delay: motionMs(T.drawStep) * order,
+          duration: motionMs(T.draw),
+          kind: "draw",
         });
       });
       for (const person of game.players) {
@@ -742,52 +850,67 @@ export function GameApp() {
           dy: spot.top - board.deckY,
           rot: 8,
           delay: 0,
-          duration,
+          duration: motionMs(T.oppDraw),
+          kind: "deal",
         });
       }
       if (before.currentColor !== game.currentColor || (before.phase === "chooseColor" && game.phase !== "chooseColor")) {
         setColorFlourish(true);
-        playSfx("wild");
-        window.setTimeout(() => setColorFlourish(false), motionMs(420));
+        if (!quiet) playSfx("wild");
+        window.setTimeout(() => setColorFlourish(false), motionMs(900));
       }
       if (game.direction !== before.direction) {
         setArrowSpin(true);
-        playSfx("reverse");
-        window.setTimeout(() => setArrowSpin(false), motionMs(420));
+        if (!quiet) playSfx("reverse");
+        window.setTimeout(() => setArrowSpin(false), motionMs(760));
       }
       if (game.pendingDraw > before.pendingDraw) {
         setPopup(`+${game.pendingDraw}`);
-        playSfx("plus");
+        if (!quiet) playSfx("plus");
         window.setTimeout(() => setPopup(""), motionMs(1400));
       } else if (/skip/i.test(game.lastEvent) && game.lastEvent !== before.lastEvent) {
         setPopup("Skip");
-        playSfx("skip");
+        if (!quiet) playSfx("skip");
         window.setTimeout(() => setPopup(""), motionMs(1200));
       } else if (/reverse/i.test(game.lastEvent) && game.lastEvent !== before.lastEvent) {
         setPopup("Reverse");
         window.setTimeout(() => setPopup(""), motionMs(1200));
       }
-      if (lost.length && !game.lastDump) playSfx("slam");
-      else if (!lost.length && before.discardTop?.id !== game.discardTop?.id && !game.lastDump) playSfx("slam");
-      if (gained.length) playSfx("draw");
+      const skipHappened = (/skip/i.test(game.lastEvent) && game.lastEvent !== before.lastEvent)
+        || (game.direction !== before.direction && game.players.length === 2);
+      if (skipHappened && game.phase !== "ended") {
+        const order = game.players.map((person) => person.id);
+        const actor = order.indexOf(before.turnPlayerId);
+        if (actor >= 0 && order.length > 1) {
+          const skipped = order[(actor + before.direction + order.length) % order.length];
+          if (skipped !== game.turnPlayerId || order.length === 2) {
+            setSkipStamp(skipped);
+            window.setTimeout(() => setSkipStamp(""), motionMs(1100));
+          }
+        }
+      }
+      if (typeof game.drawCount === "number" && typeof before.drawCount === "number" && game.drawCount > before.drawCount && before.seq !== game.seq) {
+        setReshuffleFx(true);
+        window.setTimeout(() => setReshuffleFx(false), motionMs(800));
+      }
+      if (lost.length && !game.lastDump) if (!quiet) playSfx("slam");
+      else if (!lost.length && before.discardTop?.id !== game.discardTop?.id && !game.lastDump) if (!quiet) playSfx("slam");
+      if (gained.length) if (!quiet) playSfx("draw");
       for (const person of game.players) {
         const earlier = before.players.find((item) => item.id === person.id);
         if (person.cardCount === 1 && earlier && earlier.cardCount !== 1) {
           setUnoBubble(person.id);
-          playSfx("uno");
+          if (!quiet) playSfx("uno");
           window.setTimeout(() => setUnoBubble(""), 1800);
         }
         if (person.calledUno && earlier && !earlier.calledUno) {
           setUnoBubble(person.id);
-          playSfx("uno");
+          if (!quiet) playSfx("uno");
           window.setTimeout(() => setUnoBubble(""), 1800);
         }
       }
     }
-    if (skipAnim.current) {
-      skipAnim.current = false;
-      return;
-    }
+    if (quiet) return;
     if (!next.length) return;
     beginFlights(next, deal, drawnIds, hideTop, duration, deal ? sorted.length : 1);
     if (deal) requestAnimationFrame(() => playSfx("deal"));
@@ -971,20 +1094,36 @@ export function GameApp() {
       flight.key.startsWith("dump-") || flight.key.startsWith("opt-dump-")
         ? Math.max(longest, flight.delay + flight.duration)
         : longest, 0);
-    const settle = Math.max(duration, dumpTail) + motionMs(16) * Math.max(0, count - 1) + 40;
+    const flightEnd = next.reduce((longest, flight) => Math.max(longest, flight.delay + flight.duration), 0);
+    const settle = Math.max(duration, dumpTail, flightEnd) + 40;
+    // Cards have visually landed before their small settle bounce ends; free input and
+    // queued online updates there so longer, weightier motion never makes turns feel laggy.
+    const landed = next.reduce((longest, flight) => {
+      const frac = flight.lift || flight.kind === "lead" ? 0.86 : 0.88;
+      return Math.max(longest, flight.delay + flight.duration * frac);
+    }, 0);
+    const unlock = deal ? settle : Math.min(settle, landed + 30);
     const started = performance.now();
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      setIncoming([]);
+      setHideDiscard(false);
+      flyingRef.current = false;
+      flushQueued();
+    };
     const wait = (now: number) => {
       if (flightGen.current !== gen) return;
-      if (now - started < settle) {
+      const elapsed = now - started;
+      if (!deal && elapsed >= unlock) release();
+      if (elapsed < settle) {
         requestAnimationFrame(wait);
         return;
       }
       flightRef.current?.clear();
       setDealing(false);
-      setIncoming([]);
-      setHideDiscard(false);
-      flyingRef.current = false;
-      flushQueued();
+      release();
     };
     requestAnimationFrame(wait);
   }
@@ -1001,38 +1140,36 @@ export function GameApp() {
     const layoutNow = handLayout(sorted.length, portraitNow);
     const next: Flight[] = [];
     dealtKey.current = table.code;
+    const dealTargets: { key: string; x: number; y: number; rot: number; seatOrder: number; index: number }[] = [];
     sorted.forEach((card, index) => {
       const spot = handSpot(layoutNow, index, sorted.length);
-      next.push({
-        key: `deal-${card.id}`,
-        html: backSvg(),
-        x: boardNow.deckX,
-        y: boardNow.deckY,
-        dx: spot.x - boardNow.deckX,
-        dy: spot.y - boardNow.deckY,
-        rot: spot.rot,
-        delay: motionMs(16) * index,
-        duration,
-      });
+      dealTargets.push({ key: "deal-" + card.id, x: spot.x, y: spot.y, rot: spot.rot, seatOrder: 0, index });
     });
     opponents.forEach((seat, seatIndex) => {
       const count = game.players.find((person) => person.id === seat.id)?.cardCount ?? 7;
       const spot = seatSpot(Math.max(1, opponents.length), seatIndex, portraitNow);
       const target = portraitNow ? { left: spot.left - 20, top: spot.top + 96 } : landscapeOpponentFan(Math.max(1, opponents.length), seatIndex);
       for (let index = 0; index < Math.min(count, 7); index += 1) {
-        next.push({
-          key: `deal-${seat.id}-${index}`,
-          html: backSvg(),
-          x: boardNow.deckX,
-          y: boardNow.deckY,
-          dx: target.left - boardNow.deckX,
-          dy: target.top - boardNow.deckY,
-          rot: (index - 3) * 3,
-          delay: motionMs(16) * index,
-          duration,
-        });
+        dealTargets.push({ key: "deal-" + seat.id + "-" + index, x: target.left, y: target.top, rot: (index - 3) * 3, seatOrder: seatIndex + 1, index });
       }
     });
+    const rounds = Math.max(sorted.length, ...opponents.map((seat) => Math.min(game.players.find((person) => person.id === seat.id)?.cardCount ?? 7, 7)));
+    const seatsAround = opponents.length + 1;
+    dealTargets.forEach((target) => {
+      next.push({
+        key: target.key,
+        html: backSvg(),
+        x: boardNow.deckX,
+        y: boardNow.deckY,
+        dx: target.x - boardNow.deckX,
+        dy: target.y - boardNow.deckY,
+        rot: target.rot,
+        delay: motionMs(T.dealStep) * (target.index * seatsAround + target.seatOrder),
+        duration: motionMs(T.deal),
+        kind: "deal",
+      });
+    });
+    dealRounds.current = rounds * seatsAround;
     beginFlights(next, true, [], false, duration, sorted.length);
     requestAnimationFrame(() => playSfx("deal"));
   }
@@ -1118,13 +1255,14 @@ export function GameApp() {
           dx: boardNow.discardX - spot.x + (order - (dumped.length - 1) / 2) * 10,
           dy: boardNow.discardY - spot.y,
           rot: (order - (dumped.length - 1) / 2) * 12,
-          delay: 0,
+          delay: motionMs(T.dumpStep) * order,
           layer: 23,
-          duration: motionMs(980),
+          duration: motionMs(T.dumpCard),
           slam: true,
           lift: true,
           order,
           faceAtEnd: true,
+          kind: "dump",
         });
       });
       next.push({
@@ -1135,13 +1273,16 @@ export function GameApp() {
         dx: boardNow.discardX - from.x,
         dy: boardNow.discardY - from.y,
         rot: 14,
-        delay: dumped.length ? motionMs(980) : 0,
-        duration: motionMs(420),
+        delay: dumped.length ? motionMs(T.dumpStep) * (dumped.length - 1) + motionMs(T.dumpCard) * 0.9 : 0,
+        duration: dumped.length ? motionMs(T.lead) : motionMs(T.leadSolo),
         layer: 24,
         holdStart: true,
         slam: true,
+        kind: "lead",
       });
-      const landed = dumped.length ? motionMs(980) + motionMs(340) : motionMs(340);
+      const landed = dumped.length
+        ? motionMs(T.dumpStep) * (dumped.length - 1) + motionMs(T.dumpCard) * 0.9 + motionMs(T.lead) * 0.86
+        : motionMs(T.leadSolo) * 0.86;
       window.setTimeout(() => {
         setPileFlash(true);
         setPileBump(true);
@@ -1161,14 +1302,15 @@ export function GameApp() {
         dy: boardNow.discardY - from.y,
         rot: 18,
         delay: 0,
-        duration: motionMs(380),
+        duration: motionMs(T.play),
         slam: true,
+        kind: "play",
       });
-      window.setTimeout(() => burstAt(boardNow.pileCX, boardNow.pileCY), motionMs(380));
+      window.setTimeout(() => burstAt(boardNow.pileCX, boardNow.pileCY), motionMs(T.play) * 0.88);
       playSfx("slam");
     }
     optimistic.current = { kind: "play", ids: hide, seq: game.seq };
-    beginFlights(next, false, [], true, dump ? motionMs(980) : motionMs(380), dump ? dumped.length : 1);
+    beginFlights(next, false, [], true, dump ? motionMs(T.dumpCard) : motionMs(T.play), dump ? dumped.length : 1);
   }
 
   function playCard(card: Card) {
@@ -1224,8 +1366,9 @@ export function GameApp() {
       dy: spot.y - boardNow.deckY,
       rot: spot.rot,
       delay: 0,
-      duration: motionMs(380),
-    }], false, [], false, motionMs(380), 1);
+      duration: motionMs(T.draw),
+      kind: "draw",
+    }], false, [], false, motionMs(T.draw), 1);
   }
 
   function overPile(clientX: number, clientY: number) {
@@ -1575,6 +1718,7 @@ export function GameApp() {
                 dealing={dealing || openingDeal}
                 portrait={portrait}
                 unoBubble={unoBubble}
+                skipStamp={skipStamp}
                 selfName={player.display_name}
                 selfColor={player.avatar_color}
                 selfAvatar={player.avatar}
@@ -1603,6 +1747,13 @@ export function GameApp() {
                 <CardFace card={game.discardTop} className="disc" style={{ width: portrait ? 80 : 64, height: portrait ? 116 : 93, left: portrait ? 30 : 26, top: 6, transform: `rotate(${(hashSpin(game.discardTop.id, 9) % 22) - 11}deg)`, opacity: hideDiscard || counting ? 0 : 1, zIndex: 6 }} />
               </div>
               {counting && <Countdown readyAt={game.readyAt} />}
+              {colorFlourish && game.phase !== "ended" && (
+                <div className={`colorwave wave-${game.currentColor}`} aria-hidden style={{ left: board.pileCX, top: board.pileCY, ["--wave" as string]: COLOR_HEX[game.currentColor] ?? "#fff" } as CSSProperties}>
+                  <i className="ring" /><i className="ring two" />
+                  {Array.from({ length: 12 }, (_, i) => <i key={i} className="ray" style={{ ["--a" as string]: (i * 30) + "deg" } as CSSProperties} />)}
+                </div>
+              )}
+              {reshuffleFx && <div className="reshufflefx" aria-hidden style={{ left: portrait ? 18 : 204, top: portrait ? 248 : 152 }}><i /><i /><i /></div>}
               {popup && game.phase !== "chooseColor" && game.phase !== "challenge" && <div className="pilepop">{popup}</div>}
               {game.lastEvent && !counting && !popup && !pileGlow && !hideDiscard && game.phase !== "chooseColor" && game.phase !== "challenge" && game.phase !== "ended" && <div className="toast">{game.lastEvent}</div>}
               <button className="chat" onClick={() => setEmotes((v) => !v)}><ChatIcon />Chat</button>
@@ -1660,7 +1811,30 @@ export function GameApp() {
                 const title = youWon ? "You win!" : winners.length === 1 ? `${winners[0].name} wins` : winners.length > 1 ? `${winners.map((row) => row.name).join(" and ")} win` : "Round over";
                 return (
                 <div className="roundover" data-testid="round-over">
+                  <div className="confetti" aria-hidden>
+                    {Array.from({ length: 28 }, (_, i) => (
+                      <i key={i} style={{
+                        left: ((i * 37) % 100) + "%",
+                        background: ["#e10600", "#f5c400", "#1f9d32", "#0057b8", "#ffe14a", "#ff7ab8"][i % 6],
+                        animationDelay: ((i * 83) % 900) + "ms",
+                        animationDuration: (1800 + (i * 131) % 1200) + "ms",
+                        ["--drift" as string]: (((i * 53) % 60) - 30) + "px",
+                      } as CSSProperties} />
+                    ))}
+                  </div>
                   <div className="podium">
+                    <div className="winnerspot" data-testid="winner-avatar">
+                      <div className="spotbeam" aria-hidden />
+                      {(winners.length ? winners : []).map((row) => {
+                        const seat = table.seats.find((item) => item.id === row.id);
+                        return (
+                          <div key={row.id} className="winnerface">
+                            <AvatarFace icon={seat?.avatar} name={row.name} color={seat?.color ?? "#087cba"} size={portrait ? 84 : 72} eager />
+                            <span>{row.name}</span>
+                          </div>
+                        );
+                      })}
+                    </div>
                     <svg className="trophy" viewBox="0 0 64 64" aria-hidden>
                       <path d="M18 10h28v8c0 12-6 20-14 22-8-2-14-10-14-22z" fill="#ffe14a" stroke="#a86b00" strokeWidth="2" />
                       <path d="M18 14H10c0 10 4 16 10 18" fill="none" stroke="#ffe14a" strokeWidth="4" />
@@ -1705,6 +1879,18 @@ export function GameApp() {
                   <h2>Table</h2>
                   <div className="colors menuthemes">
                     {THEMES.map((item) => <button key={item.id} className="btn bluebtn" onClick={() => { if (table.hostId === player.id) tableAction({ action: "theme", theme: item.id }); setMenu(false); }}>{item.label}</button>)}
+                  </div>
+                  <div className="animspeed" data-testid="anim-speed">
+                    <span>Animation speed</span>
+                    <div className="speedrow" role="radiogroup" aria-label="Animation speed">
+                      {([["relaxed", "Relaxed"], ["normal", "Normal"], ["fast", "Fast"]] as [AnimSpeed, string][]).map(([id, label]) => (
+                        <button key={id} type="button" role="radio" aria-checked={speed === id} data-testid={`speed-${id}`} className={`btn mini ${speed === id ? "yellow" : "bluebtn"}`} onClick={() => {
+                          animSpeed = id;
+                          setSpeed(id);
+                          try { localStorage.setItem(SPEED_KEY, id); } catch { /* storage unavailable */ }
+                        }}>{label}</button>
+                      ))}
+                    </div>
                   </div>
                   <div className="colors">
                     <button className="btn yellow" onClick={() => setAudioOpen(true)}>Audio</button>
@@ -1825,7 +2011,7 @@ const HandFan = memo(function HandFan({
 ));
 
 const TurnChrome = memo(function TurnChrome({
-  opponents, players, turnPlayerId, turnDeadline, turnLimit, counting, dealing, portrait, unoBubble, selfName, selfColor, selfAvatar, selfId, direction, aim, boardW, boardH, pileCX, pileCY, arrowSpin,
+  opponents, players, turnPlayerId, turnDeadline, turnLimit, counting, dealing, portrait, unoBubble, skipStamp, selfName, selfColor, selfAvatar, selfId, direction, aim, boardW, boardH, pileCX, pileCY, arrowSpin,
 }: {
   opponents: Seat[];
   players: PlayerView["players"];
@@ -1836,6 +2022,7 @@ const TurnChrome = memo(function TurnChrome({
   dealing: boolean;
   portrait: boolean;
   unoBubble: string;
+  skipStamp: string;
   selfName: string;
   selfColor: string;
   selfAvatar: string | null;
@@ -1878,6 +2065,7 @@ const TurnChrome = memo(function TurnChrome({
                 <div className="badge">{cards}</div>
                 {active && turnDeadline && !counting && <TurnPip deadline={turnDeadline} />}
                 {unoBubble === seat.id && <div className="unobubble">UNO!</div>}
+                {skipStamp === seat.id && <div className="skipstamp" aria-hidden>SKIP</div>}
               </div>
               <div className="nametag"><span>{seat.name}{seat.connected ? "" : " · away"}</span></div>
             </div>
@@ -1890,6 +2078,7 @@ const TurnChrome = memo(function TurnChrome({
           <AvatarFace icon={selfAvatar} name={selfName} color={selfColor} size={portrait ? 58 : 50} eager />
           {myTurn && turnDeadline && !counting && <TurnPip deadline={turnDeadline} />}
           {unoBubble === selfId && <div className="unobubble">UNO!</div>}
+          {skipStamp === selfId && <div className="skipstamp" aria-hidden>SKIP</div>}
         </div>
         <div className="nametag"><span>{selfName}</span></div>
       </div>
