@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 844 390" width="844" height="390">
+  <defs>
+    <radialGradient id="hfloor" cx="50%" cy="42%" r="72%">
+      <stop offset="0" stop-color="#5d1a1d"/>
+      <stop offset="1" stop-color="#230a0c"/>
+    </radialGradient>
+    <radialGradient id="hfelt" cx="50%" cy="46%" r="62%">
+      <stop offset="0" stop-color="#1f5c3a"/>
+      <stop offset="0.58" stop-color="#15432a"/>
+      <stop offset="1" stop-color="#0d2b1b"/>
+    </radialGradient>
+    <linearGradient id="hrim" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#9e3336"/>
+      <stop offset="0.5" stop-color="#6b1d20"/>
+      <stop offset="1" stop-color="#3e0e11"/>
+    </linearGradient>
+    <linearGradient id="hgold" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffe799"/>
+      <stop offset="0.5" stop-color="#d4a030"/>
+      <stop offset="1" stop-color="#fff0b8"/>
+    </linearGradient>
+    <pattern id="hweave" width="20" height="20" patternUnits="userSpaceOnUse">
+      <path d="M0 10h20M10 0v20" stroke="#2c7a4e" stroke-width="0.6" opacity=".16"/>
+      <circle cx="10" cy="10" r="1" fill="#ffe799" opacity=".08"/>
+    </pattern>
+  </defs>
+  <rect width="844" height="390" fill="url(#hfloor)"/>
+  <g opacity=".35" fill="#ffe799">
+    <circle cx="52" cy="44" r="2.2"/><circle cx="792" cy="48" r="2.2"/>
+    <circle cx="44" cy="346" r="2"/><circle cx="800" cy="342" r="2"/>
+    <path d="M74 28l2 5 5 2-5 2-2 5-2-5-5-2 5-2z"/>
+    <path d="M770 30l2 5 5 2-5 2-2 5-2-5-5-2 5-2z"/>
+    <path d="M68 352l1.8 4.2 4.2 1.8-4.2 1.8-1.8 4.2-1.8-4.2-4.2-1.8 4.2-1.8z"/>
+    <path d="M776 350l1.8 4.2 4.2 1.8-4.2 1.8-1.8 4.2-1.8-4.2-4.2-1.8 4.2-1.8z"/>
+  </g>
+  <ellipse cx="422" cy="214" rx="392" ry="168" fill="#2c0b0d"/>
+  <ellipse cx="422" cy="206" rx="378" ry="158" fill="url(#hrim)"/>
+  <ellipse cx="422" cy="206" rx="378" ry="158" fill="none" stroke="url(#hgold)" stroke-width="3" opacity=".65"/>
+  <ellipse cx="422" cy="202" rx="352" ry="144" fill="url(#hfelt)"/>
+  <ellipse cx="422" cy="202" rx="352" ry="144" fill="url(#hweave)"/>
+  <ellipse cx="422" cy="202" rx="352" ry="144" fill="none" stroke="url(#hgold)" stroke-opacity=".55" stroke-width="3"/>
+  <ellipse cx="422" cy="202" rx="306" ry="120" fill="none" stroke="#ffe799" stroke-opacity=".16" stroke-width="1.5" stroke-dasharray="8 6"/>
+</svg>

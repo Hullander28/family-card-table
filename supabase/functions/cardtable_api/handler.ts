@@ -594,7 +594,7 @@ export async function handle(request: Request, sql: Sql) {
       if (seated) throw new HttpError(seatBlockMessage(seated));
       const mode = body.mode === "duo" ? "duo" : "multi";
       const maxPlayers = mode === "duo" ? 2 : Math.min(6, Math.max(3, Number(body.maxPlayers) || 4));
-      const theme = ["classic", "midnight", "sunset", "wood"].includes(String(body.theme ?? "")) ? String(body.theme) : "wood";
+      const theme = ["classic", "midnight", "sunset", "wood", "holiday", "gamenight"].includes(String(body.theme ?? "")) ? String(body.theme) : "wood";
       const id = crypto.randomUUID();
       let code = newCode(6);
       for (let i = 0; i < 5; i++) {
@@ -709,7 +709,7 @@ export async function handle(request: Request, sql: Sql) {
       }
       if (action === "theme") {
         const theme = String(body.theme ?? "");
-        if (!["classic", "midnight", "sunset", "wood"].includes(theme)) throw new HttpError("Unknown theme");
+        if (!["classic", "midnight", "sunset", "wood", "holiday", "gamenight"].includes(theme)) throw new HttpError("Unknown theme");
         if (table.host_id !== player.id) throw new HttpError("Only the host can change the table theme");
         await sql.query(
           "update cardtable.tables set theme = $2, version = version + 1, updated_at = now() where id = $1",
@@ -720,7 +720,13 @@ export async function handle(request: Request, sql: Sql) {
       if (action === "emote" || action === "chat") {
         const seats = await seatsFor(sql, table.id);
         if (!seats.some((seat) => seat.player_id === player.id)) throw new HttpError("You are not at this table", 403);
-        const text = String(body.text ?? "").slice(0, 80);
+        const recent = await sql.query(
+          "select 1 from cardtable.table_events where table_id = $1 and player_id = $2 and kind in ('emote', 'chat') and created_at > now() - interval '1200 milliseconds' limit 1",
+          [table.id, player.id],
+        );
+        if (recent.length) throw new HttpError("Slow down a sec!", 429);
+        const text = String(body.text ?? "").trim().slice(0, 80);
+        if (!text) throw new HttpError("Empty message");
         await sql.query(
           "insert into cardtable.table_events (table_id, player_id, kind, payload) values ($1, $2, $3, $4::jsonb)",
           [table.id, player.id, action, JSON.stringify({ text })],

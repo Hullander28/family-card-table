@@ -21,6 +21,22 @@ export function playSfx(kind: Parameters<AudioModule["playSfx"]>[0]) {
   else queued.push(kind);
 }
 
+export function vibrate(kind: "land" | "uno" | "win") {
+  if (loaded) {
+    loaded.vibrate(kind);
+    return;
+  }
+  try {
+    if (localStorage.getItem("card-table-vibe") === "0") return;
+    if (typeof navigator === "undefined" || typeof navigator.vibrate !== "function") return;
+    if (kind === "land") navigator.vibrate(14);
+    else if (kind === "uno") navigator.vibrate([25, 45, 35]);
+    else if (kind === "win") navigator.vibrate([30, 50, 30, 50, 70]);
+  } catch {
+    /* fail silently on unsupported browsers */
+  }
+}
+
 export function unlockAudio() {
   void loadAudio().then((mod) => mod.unlockAudio());
 }
@@ -35,6 +51,7 @@ export function audioSettings() {
     sfxOn: localStorage.getItem("card-table-sfx") !== "0" && localStorage.getItem("card-table-muted") !== "1",
     musicVol: Number(localStorage.getItem("card-table-music-vol") ?? "0.45"),
     sfxVol: Number(localStorage.getItem("card-table-sfx-vol") ?? "0.7"),
+    vibeOn: localStorage.getItem("card-table-vibe") !== "0",
   };
 }
 
@@ -49,6 +66,10 @@ export function setSfxOn(on: boolean) {
 }
 export function setSfxVol(value: number) {
   void loadAudio().then((mod) => mod.setSfxVol(value));
+}
+export function setVibeOn(on: boolean) {
+  try { localStorage.setItem("card-table-vibe", on ? "1" : "0"); } catch { /* ignore */ }
+  void loadAudio().then((mod) => mod.setVibeOn(on));
 }
 export function syncAudioVisibility() {
   loaded?.syncAudioVisibility();
