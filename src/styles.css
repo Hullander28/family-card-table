@@ -309,3 +309,27 @@ svg { display: block; }
 
 .dialog .colors.menuthemes { flex-wrap: wrap; }
 .dialog .menuthemes .btn, .dialog .colors .btn { min-height: 38px; height: 38px; }
+
+/* Landscape table: separate rows for opponents, center piles, and hand. */
+.stage.table-play:not(.portrait) .timer { left: 14px; top: 104px; }
+.stage.table-play:not(.portrait) .settings { right: 18px; top: 103px; width: 40px; height: 40px; }
+.stage.table-play:not(.portrait) .menubtn { right: 72px; top: 101px; width: 40px; height: 44px; }
+.stage.table-play:not(.portrait) .player:not(.self) .nametag { top: 56px; left: var(--name-x); max-width: var(--name-max); }
+.stage.table-play:not(.portrait) .nametag span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.stage.table-play:not(.portrait) .player:not(.self) .unobubble { top: 12px; left: calc(100% + 18px); transform: none; }
+.stage.table-play:not(.portrait) .self .nametag { top: 60px; left: -16px; right: auto; transform: none; max-width: 172px; }
+.stage.table-play:not(.portrait) .self .unobubble { top: 12px; left: calc(100% + 76px); transform: none; }
+.stage.table-play:not(.portrait) .unobubble:after { display: none; }
+.stage.table-play:not(.portrait) .chat { left: 96px; top: 160px; width: 44px; height: 46px; }
+.stage.table-play:not(.portrait) .call { right: 24px; top: 153px; width: 96px; height: 94px; }
+.stage.table-play:not(.portrait) .call svg { width: 100%; height: 100%; }
+.stage.table-play:not(.portrait) .catch { right: 174px; top: 151px; height: 38px; }
+.stage.table-play:not(.portrait) .keep { left: 574px; top: 202px; height: 38px; }
+.stage.table-play:not(.portrait) .toast { top: 100px; max-width: 280px; }
+.stage.table-play:not(.portrait) .drawnhint { left: 50%; top: 100px; width: auto; text-align: center; }
+.stage.table-play:not(.portrait) .arrows { transform-origin: 430px 190px; transform: scale(.88, .69); }
+.stage.table-play:not(.portrait) .hand.mine .card.playable { translate: 0 -9px; }
+.stage.table-play:not(.portrait) .hand.mine .card.drawn { translate: 0 -9px; }
+.stage.table-play:not(.portrait) .hand.mine .card.playable.lift { translate: 0 -12px; }
+.stage.table-play:not(.portrait) .hand.mine .card.drawn.lift { translate: 0 -12px; }
+.stage.table-play:not(.portrait):has(.drawnhint) .toast:not(.errtoast) { visibility: hidden; }

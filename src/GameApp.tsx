@@ -266,27 +266,28 @@ function boardMetrics(portrait: boolean) {
   if (portrait) {
     return { portrait: true, w: 390, h: 844, deckX: 28, deckY: 248, discardX: 163, discardY: 348, pileLeft: 128, pileTop: 332, pileCX: 195, pileCY: 398 };
   }
-  return { portrait: false, w: 844, h: 390, deckX: 228, deckY: 70, discardX: 404, discardY: 162, pileLeft: 374, pileTop: 156, pileCX: 430, pileCY: 212 };
+  return { portrait: false, w: 844, h: 390, deckX: 216, deckY: 157, discardX: 404, discardY: 140, pileLeft: 374, pileTop: 134, pileCX: 430, pileCY: 190 };
 }
 
 function handLayout(count: number, portrait = false) {
   const stageW = portrait ? 390 : 844;
   const stageH = portrait ? 844 : 390;
-  const maxHand = portrait ? 366 : 620;
+  const maxHand = portrait ? 366 : 796;
   const cardW = portrait
     ? (count > 16 ? 42 : count > 12 ? 48 : count > 9 ? 54 : count > 7 ? 60 : 70)
-    : (count > 20 ? 44 : count > 16 ? 50 : count > 12 ? 56 : count > 9 ? 64 : count > 7 ? 74 : 84);
+    : (count > 20 ? 48 : count > 16 ? 52 : count > 12 ? 58 : count > 9 ? 66 : count > 7 ? 74 : 80);
   const cardH = Math.round(cardW * 1.4);
   const room = count <= 1 ? 0 : (maxHand - cardW) / (count - 1);
-  const want = cardW * (count <= 5 ? 0.84 : count <= 7 ? 0.76 : count <= 10 ? 0.58 : count <= 14 ? 0.44 : 0.34);
+  const want = cardW * (count <= 5 ? 0.84 : count <= 7 ? 0.76 : count <= 10 ? 0.58 : count <= 14 ? (portrait ? 0.44 : 0.62) : (portrait ? 0.34 : 0.62));
   const spread = count <= 1 ? 0 : Math.min(want, room);
   const handWidth = cardW + Math.max(0, count - 1) * spread;
   const handLeft = (stageW - handWidth) / 2;
-  const curve = count > 14 ? 2.1 : count > 9 ? 1.6 : 1.15;
+  const naturalCurve = count > 14 ? 2.1 : count > 9 ? 1.6 : 1.15;
   const edge = Math.max(0, (count - 1) / 2);
+  const curve = !portrait && edge > 0 ? Math.min(naturalCurve, 10 / (edge * edge * 0.16)) : naturalCurve;
   const drop = edge * edge * curve * 0.16;
-  const baseTop = stageH - cardH - (portrait ? 128 : 22) - drop;
-  return { cardW, cardH, spread, handLeft, handWidth, curve, baseTop };
+  const baseTop = stageH - cardH - (portrait ? 128 : 12) - drop;
+  return { cardW, cardH, spread, handLeft, handWidth, curve, baseTop, portrait };
 }
 
 function handSpot(layout: ReturnType<typeof handLayout>, index: number, count: number) {
@@ -294,7 +295,7 @@ function handSpot(layout: ReturnType<typeof handLayout>, index: number, count: n
   return {
     x: layout.handLeft + index * layout.spread,
     y: layout.baseTop + offset * offset * layout.curve * 0.16,
-    rot: offset * (count > 10 ? 1.3 : 2.2),
+    rot: layout.portrait ? offset * (count > 10 ? 1.3 : 2.2) : Math.max(-7, Math.min(7, offset * (count > 10 ? 1.1 : 2.2))),
   };
 }
 
@@ -304,19 +305,20 @@ function seatSpot(count: number, index: number, portrait = false) {
     const span = Math.max(1, count - 1);
     return { left: 16 + index * ((390 - 32 - 62) / span), top: 44, fan: "top" as const };
   }
-  if (count === 1) return { left: 391, top: 16, fan: "top" as const };
-  if (count === 2) return index === 0 ? { left: 111, top: 68, fan: "left" as const } : { left: 682, top: 68, fan: "right" as const };
-  if (count === 3) {
-    return [
-      { left: 111, top: 68, fan: "left" as const },
-      { left: 391, top: 16, fan: "top" as const },
-      { left: 682, top: 68, fan: "right" as const },
-    ][index];
-  }
-  const left = 70 + index * (640 / Math.max(1, count - 1));
-  return { left, top: index === 0 || index === count - 1 ? 62 : 16, fan: "top" as const };
+  if (count === 1) return { left: 326, top: 12, fan: "top" as const };
+  const column = 828 / count;
+  const center = 8 + column * (index + 0.5);
+  const fanWidth = Math.min(132, column - 76);
+  return { left: center - (46 + 12 + fanWidth) / 2, top: 12, fan: "top" as const };
 }
 
+function landscapeOpponentFan(count: number, index: number) {
+  const spot = seatSpot(count, index, false);
+  if (count === 1) return { left: 388, top: 15, width: 30, height: 43, step: 15 };
+  const fanWidth = Math.min(132, 828 / count - 76);
+  const width = count >= 4 ? 25 : 28;
+  return { left: spot.left + 58, top: 15, width, height: Math.round(width * 1.43), step: (fanWidth - width) / 7 };
+}
 export function GameApp() {
   const [view, setView] = useState({ width: 844, height: 390, padX: 0, padY: 0 });
   const [player, setPlayer] = useState<Player | null>(null);
@@ -593,7 +595,7 @@ export function GameApp() {
       opponents.forEach((seat, seatIndex) => {
         const count = game.players.find((person) => person.id === seat.id)?.cardCount ?? 7;
         const spot = seatSpot(Math.max(1, opponents.length), seatIndex, portrait);
-        const target = portrait ? { left: spot.left - 20, top: spot.top + 96 } : spot.fan === "left" ? { left: 196, top: 196 } : spot.fan === "right" ? { left: 636, top: 168 } : { left: Math.min(700, spot.left + 108), top: 28 };
+        const target = portrait ? { left: spot.left - 20, top: spot.top + 96 } : landscapeOpponentFan(Math.max(1, opponents.length), seatIndex);
         for (let index = 0; index < Math.min(count, 7); index += 1) {
           next.push({
             key: `deal-${seat.id}-${index}`,
@@ -1016,7 +1018,7 @@ export function GameApp() {
     opponents.forEach((seat, seatIndex) => {
       const count = game.players.find((person) => person.id === seat.id)?.cardCount ?? 7;
       const spot = seatSpot(Math.max(1, opponents.length), seatIndex, portraitNow);
-      const target = portraitNow ? { left: spot.left - 20, top: spot.top + 96 } : spot.fan === "left" ? { left: 196, top: 196 } : spot.fan === "right" ? { left: 636, top: 168 } : { left: Math.min(700, spot.left + 108), top: 28 };
+      const target = portraitNow ? { left: spot.left - 20, top: spot.top + 96 } : landscapeOpponentFan(Math.max(1, opponents.length), seatIndex);
       for (let index = 0; index < Math.min(count, 7); index += 1) {
         next.push({
           key: `deal-${seat.id}-${index}`,
@@ -1353,7 +1355,7 @@ export function GameApp() {
     <>
       <div className="shell" ref={shellRef}>
         <div className="stage-slot" style={{ width: board.w * scale, height: board.h * scale }}>
-        <div className={`stage theme-${shownTheme}${portrait ? " portrait" : ""}`} style={{ transform: `scale(${scale})`, width: board.w, height: board.h }} data-screen={screen} onPointerDown={() => { idleAt.current = Date.now(); }}>
+        <div className={`stage theme-${shownTheme}${portrait ? " portrait" : ""}${screen === "table" && table && player && game ? " table-play" : ""}`} style={{ transform: `scale(${scale})`, width: board.w, height: board.h }} data-screen={screen} onPointerDown={() => { idleAt.current = Date.now(); }}>
           <picture>
             {shownTheme === "midnight" || shownTheme === "sunset" ? <source type="image/avif" srcSet={asset(`themes/${shownTheme === "midnight" ? "midnight-casino" : "sunset-beach"}-${wide ? 844 : 430}.avif`)} /> : null}
             <img className="bg" src={background} alt="" width={board.w} height={board.h} />
@@ -1585,7 +1587,7 @@ export function GameApp() {
                 pileCY={board.pileCY}
                 arrowSpin={arrowSpin}
               />
-              <button className="deckbtn" style={{ left: portrait ? 18 : 216, top: portrait ? 248 : 65 }} data-testid="deck" onClick={() => { if (game.readyAt > Date.now() || busyRef.current) return; if (game.phase === "drawn" && game.rules.mustPlayDrawn !== false) return; playSfx("draw"); if (game.phase !== "drawn") launchLocalDraw(); void tableAction({ action: "play", move: { type: game.phase === "drawn" ? "pass" : "draw" } }).then((ok) => { if (!ok) rollbackOptimistic(); }); }} aria-label="Draw deck">
+              <button className="deckbtn" style={{ left: portrait ? 18 : 204, top: portrait ? 248 : 152 }} data-testid="deck" onClick={() => { if (game.readyAt > Date.now() || busyRef.current) return; if (game.phase === "drawn" && game.rules.mustPlayDrawn !== false) return; playSfx("draw"); if (game.phase !== "drawn") launchLocalDraw(); void tableAction({ action: "play", move: { type: game.phase === "drawn" ? "pass" : "draw" } }).then((ok) => { if (!ok) rollbackOptimistic(); }); }} aria-label="Draw deck">
                 <DeckStack />
               </button>
               <div className="colorglo" style={{ left: board.pileCX - (portrait ? 110 : 92), top: board.pileCY - (portrait ? 110 : 92), width: portrait ? 220 : 184, height: portrait ? 220 : 184, background: `radial-gradient(circle, ${COLOR_HEX[game.currentColor] ?? "#f5c400"}aa 0%, transparent 70%)` }} />
@@ -1855,17 +1857,24 @@ const TurnChrome = memo(function TurnChrome({
         const cards = info?.cardCount ?? 0;
         const active = turnPlayerId === seat.id;
         const shown = Math.min(cards, 8);
+        const fan = portrait ? null : landscapeOpponentFan(opponents.length, index);
+        const avatarSize = portrait ? 62 : opponents.length === 1 ? 50 : 46;
         return (
           <div key={seat.id}>
-            <div className={`oppfan fan-${spot.fan}${dealing ? " dealing" : ""}`} style={portrait ? { left: Math.max(8, spot.left - 36), top: spot.top + 96 } : spot.fan === "top" ? { left: Math.min(690, spot.left + 98), top: 22 } : undefined}>
+            <div className={`oppfan fan-${spot.fan}${dealing ? " dealing" : ""}`} style={portrait || !fan ? { left: Math.max(8, spot.left - 36), top: spot.top + 96 } : { left: fan.left, top: fan.top }}>
               {Array.from({ length: shown }, (_, cardIndex) => (
-                <CardFace key={cardIndex} back style={{ width: 34, height: 49, left: cardIndex * (spot.fan === "top" ? 16 : 14), top: spot.fan === "top" ? Math.abs(cardIndex - (shown - 1) / 2) * 1.4 : 0, transform: spot.fan === "top" ? `rotate(${(cardIndex - (shown - 1) / 2) * 4}deg)` : undefined, zIndex: cardIndex }} />
+                <CardFace key={cardIndex} back style={fan ? { width: fan.width, height: fan.height, left: cardIndex * fan.step, top: Math.abs(cardIndex - (shown - 1) / 2) * 0.7, transform: "rotate(" + ((cardIndex - (shown - 1) / 2) * 2) + "deg)", zIndex: cardIndex } : { width: 34, height: 49, left: cardIndex * (spot.fan === "top" ? 16 : 14), top: spot.fan === "top" ? Math.abs(cardIndex - (shown - 1) / 2) * 1.4 : 0, transform: spot.fan === "top" ? `rotate(${(cardIndex - (shown - 1) / 2) * 4}deg)` : undefined, zIndex: cardIndex }} />
               ))}
             </div>
-            <div className="player" style={{ left: spot.left, top: spot.top }}>
-              <div className={`avwrap ${active ? "active" : ""}`} style={{ ["--s" as string]: "62px" }}>
+            <div className="player" style={fan ? {
+              left: spot.left,
+              top: spot.top,
+              ["--name-x" as string]: String((opponents.length === 1 ? 430 : 8 + (828 / opponents.length) * (index + 0.5)) - spot.left) + "px",
+              ["--name-max" as string]: String(opponents.length === 1 ? 220 : Math.min(220, 828 / opponents.length - 16)) + "px",
+            } as CSSProperties : { left: spot.left, top: spot.top }}>
+              <div className={`avwrap ${active ? "active" : ""}`} style={{ ["--s" as string]: String(avatarSize) + "px" }}>
                 {active && turnLimit > 0 && !counting && <TurnRing deadline={turnDeadline} limit={turnLimit} />}
-                <AvatarFace icon={seat.avatar} name={seat.name} color={seat.color} size={62} eager />
+                <AvatarFace icon={seat.avatar} name={seat.name} color={seat.color} size={avatarSize} eager />
                 <div className="badge">{cards}</div>
                 {active && turnDeadline && !counting && <TurnPip deadline={turnDeadline} />}
                 {unoBubble === seat.id && <div className="unobubble">UNO!</div>}
@@ -1875,10 +1884,10 @@ const TurnChrome = memo(function TurnChrome({
           </div>
         );
       })}
-      <div className="player self" style={{ left: portrait ? 14 : 108, top: portrait ? 772 : 304 }}>
-        <div className={`avwrap ${myTurn ? "active" : ""}`} style={{ ["--s" as string]: "58px" }}>
+      <div className="player self" style={{ left: portrait ? 14 : 30, top: portrait ? 772 : 158 }}>
+        <div className={`avwrap ${myTurn ? "active" : ""}`} style={{ ["--s" as string]: portrait ? "58px" : "50px" }}>
           {myTurn && turnLimit > 0 && !counting && <TurnRing deadline={turnDeadline} limit={turnLimit} />}
-          <AvatarFace icon={selfAvatar} name={selfName} color={selfColor} size={58} eager />
+          <AvatarFace icon={selfAvatar} name={selfName} color={selfColor} size={portrait ? 58 : 50} eager />
           {myTurn && turnDeadline && !counting && <TurnPip deadline={turnDeadline} />}
           {unoBubble === selfId && <div className="unobubble">UNO!</div>}
         </div>
@@ -2024,7 +2033,7 @@ function DeckHint({ active, mustDraw, seq, portrait }: { active: boolean; mustDr
   }, [active, mustDraw, seq]);
   if (!show || !active) return null;
   return (
-    <svg className="deckarrow" data-testid="deck-arrow" style={{ left: portrait ? 24 : 226, top: portrait ? 188 : 12 }} viewBox="0 0 64 48" aria-hidden>
+    <svg className="deckarrow" data-testid="deck-arrow" style={{ left: portrait ? 24 : 220, top: portrait ? 188 : 101 }} viewBox="0 0 64 48" aria-hidden>
       <path d="M10 12 L32 34 L54 12" fill="none" stroke="#8a5200" strokeWidth="12" strokeLinecap="round" strokeLinejoin="round" />
       <path d="M10 6 L32 28 L54 6" fill="none" stroke="#ffe14a" strokeWidth="12" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
